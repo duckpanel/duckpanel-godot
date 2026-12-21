@@ -1,0 +1,28 @@
+{
+  "name": "@duckpanel/godot",
+  "version": "0.1.0",
+  "description": "The duckpanel Godot add-on: batches your game's events and sends them to duckpanel.",
+  "license": "MIT",
+  "keywords": [
+    "godot-engine",
+    "godot",
+    "godot4",
+    "analytics",
+    "duckpanel"
+  ],
+  "files": [
+    "*.gd",
+    "*.gd.uid",
+    "plugin.cfg",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "author": "duckpanel",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-godot.git",
+    "directory": "addons/duckpanel"
+  },
+  "homepage": "https://github.com/duckpanel/duckpanel-godot"
+}

@@ -1,0 +1,9 @@
+; The SDK's own project: it exists so the tests can run headless and so `addons/duckpanel`
+; can be dropped into a game unchanged. There is no main scene.
+
+config_version=5
+
+[application]
+
+config/name="duckpanel-sdk"
+config/features=PackedStringArray("4.3")

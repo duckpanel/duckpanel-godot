@@ -1,0 +1,367 @@
+extends Node
+## The `Duckpanel` autoload: everything a game touches. It owns the timer, the single
+## `HTTPRequest`, the app lifecycle notifications and the browser beacon, and keeps the
+## decisions in `client.gd`.
+##
+## `init` first; every other call before it warns and does nothing.
+
+const DEFAULT_ENDPOINT = "https://ingest.duckpanel.io"
+
+## Relative, so the add-on's own files are found from whatever folder it was unpacked into:
+## `preload` resolves a relative path against this script's directory.
+const Client = preload("client.gd")
+const Errors = preload("errors.gd")
+const Wire = preload("wire.gd")
+## The engine logger, loaded by name and only on 4.5+: `Logger` does not exist before it.
+const LOGGER_PATH := "error_logger.gd"
+
+## The one line a pre-4.5 engine gets (§7.1): what it loses, and what still works.
+const PRE_4_5_NOTICE := "duckpanel: automatic error capture needs Godot 4.5+; capture_error() still works"
+
+## The engine setting an exported game needs for its reports to carry a stack: a release export
+## keeps no GDScript call stacks unless this is on, and it is off by default, so the SDK says so
+## once rather than leaving a game with frame-less reports and no clue why.
+const CALL_STACKS_SETTING := "debug/settings/gdscript/always_track_call_stacks"
+## The one line such a build gets. Set it in Project Settings, or the reports arrive without one.
+const NO_CALL_STACKS_NOTICE := "duckpanel: this export tracks no GDScript call stacks, so reports carry no stack; set debug/settings/gdscript/always_track_call_stacks to true in Project Settings"
+
+## Where the queue survives a restart: one file per project key.
+const STORAGE_DIR := "user://duckpanel"
+## How often the queue is looked at. The client decides whether anything is due.
+const TICK_MS := 250
+const CONTENT_TYPE := "text/plain"
+## `HTTPRequest.timeout` is 0 by default, which is no timeout: an endpoint that accepts
+## the connection and never answers would hold one batch forever and block every later one.
+const REQUEST_TIMEOUT_S := 30.0
+
+var _client: Client
+var _errors: Errors
+## The engine logger while it is registered (`Logger` itself is 4.5+, so it is untyped here).
+var _logger
+var _url := ""
+var _http: HTTPRequest
+## The batch on the wire: one request in flight at a time.
+var _sending := ""
+## The browser's `visibilitychange` callback, which Godot drops unless it is held.
+var _visibility: JavaScriptObject
+
+## The version that decides automatic capture, as the engine reports it. `Vector2i.ZERO` asks
+## the engine: 4.3 / 4.4 cannot run on the machine the suite is proven on, so their path is
+## reached through this seam.
+var engine_version := Vector2i.ZERO
+## Whether this process is an editor's. Only a release export needs `CALL_STACKS_SETTING`, and
+## the suite runs from the editor, so the export side is reached through this seam too.
+var in_editor := OS.has_feature("editor")
+## Whether this process runs the debug template, which tracks GDScript call stacks without the
+## setting: `OS.is_debug_build()` is true in the editor and in a debug export, false only in a
+## release export. The suite is a debug build too, so this is a seam for the same reason.
+var debug_build := OS.is_debug_build()
+
+
+func _ready() -> void:
+	var timer := Timer.new()
+	timer.wait_time = TICK_MS / 1000.0
+	timer.timeout.connect(_on_tick)
+	add_child(timer)
+	timer.start()
+	# The scene the game moved to is the screen an error is filed under (§7.2). `scene_changed` is
+	# newer than 4.3, and a dot-access to a member of an instance is looked up when it runs, not
+	# when the file is parsed: this file loads on 4.3 / 4.4, but the signal is not there to
+	# connect, hence the guard.
+	if get_tree().has_signal("scene_changed"):
+		get_tree().scene_changed.connect(_on_scene_changed)
+
+
+func _exit_tree() -> void:
+	# The logger outlives the scene change, not the node it reports for: a freed node's
+	# `_log_error` would be called on nothing.
+	if _logger != null:
+		# By name: a dot-call is resolved when the script is parsed, so naming `remove_logger`
+		# as one would make this whole file fail to load on 4.3 / 4.4.
+		OS.call("remove_logger", _logger)
+		_logger = null
+
+
+static func resolve_endpoint(endpoint = "") -> Variant:
+	if endpoint == null or (endpoint is String and endpoint.strip_edges().is_empty()):
+		return DEFAULT_ENDPOINT
+	if endpoint is String:
+		# Separate the host and optional port from the path before trimming slashes.
+		var pattern := RegEx.create_from_string(
+			r"(?i)^https?://(\[[0-9a-f:.]+\]|[a-z0-9._~-]+)(?::([0-9]{1,5}))?(/[^\s?#\\]*)?\z"
+		)
+		var parts := pattern.search(endpoint)
+		if parts != null and parts.get_string(2).to_int() <= 65535:
+			var host := parts.get_string(1)
+			if not host.begins_with("[") or host.substr(1, host.length() - 2).is_valid_ip_address():
+				return endpoint.rstrip("/")
+	push_warning("duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment")
+	return null
+
+
+func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
+	if _client != null:
+		push_warning("duckpanel: init was already called, the first settings stand")
+		return
+	var base = resolve_endpoint(endpoint)
+	if base == null:
+		return
+	_url = "%s/v1/batch?key=%s" % [base, key.uri_encode()]
+	_client = Client.new(key, opts, STORAGE_DIR, _now_ms)
+	_errors = Errors.new(opts, _now_ms)
+	_client.attach_errors(_errors)
+	_http = HTTPRequest.new()
+	_http.timeout = REQUEST_TIMEOUT_S
+	_http.request_completed.connect(_on_request_completed)
+	add_child(_http)
+	if OS.has_feature("web"):
+		_listen_for_a_hidden_tab()
+	_install_engine_logger()
+	_warn_if_the_export_has_no_call_stacks()
+	# Batches left behind by the last run are due immediately.
+	_send_one()
+
+
+func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void:
+	if _client == null:
+		_warn_before_init("track")
+		return
+	_client.track(event, props, opts)
+
+
+func register(props: Dictionary) -> void:
+	if _client == null:
+		_warn_before_init("register")
+		return
+	_client.register(props)
+
+
+func identify(user_id: String) -> void:
+	if _client == null:
+		_warn_before_init("identify")
+		return
+	_client.identify(user_id)
+
+
+func set_user_properties(props: Dictionary) -> void:
+	if _client == null:
+		_warn_before_init("set_user_properties")
+		return
+	_client.set_user_properties(props)
+
+
+func set_user_properties_once(props: Dictionary) -> void:
+	if _client == null:
+		_warn_before_init("set_user_properties_once")
+		return
+	_client.set_user_properties_once(props)
+
+
+func increment_user_property(name: String, by: float = 1.0) -> void:
+	if _client == null:
+		_warn_before_init("increment_user_property")
+		return
+	_client.increment_user_property(name, by)
+
+
+## A logout. The queue and the outbox stay: they belong to the id that is going away,
+## and the normal send still delivers them.
+func reset() -> void:
+	if _client == null:
+		_warn_before_init("reset")
+		return
+	_client.reset()
+
+
+## The player turned analytics off: the client drops what it holds and stops filling, and
+## `_send_one` keeps everything off the wire, so the timer and the beacon send nothing.
+func opt_out() -> void:
+	if _client == null:
+		_warn_before_init("opt_out")
+		return
+	_client.opt_out()
+
+
+## Consent given again. A request already on the wire finishes and is ignored.
+func opt_in() -> void:
+	if _client == null:
+		_warn_before_init("opt_in")
+		return
+	_client.opt_in()
+
+
+func is_opted_out() -> bool:
+	if _client == null:
+		return false
+	return _client.is_opted_out()
+
+
+## Sends what is queued now, instead of waiting for the next batch or interval.
+func flush() -> void:
+	if _client == null:
+		_warn_before_init("flush")
+		return
+	_drain_errors()
+	_client.flush()
+	_send_one()
+
+
+func distinct_id() -> String:
+	if _client == null:
+		_warn_before_init("distinct_id")
+		return ""
+	return _client.distinct_id()
+
+
+## An error the game caught itself (§7.1): a handled report, with the backtrace around this
+## call and the crumbs before it. The one thing that works on every version the SDK supports.
+func capture_error(message: String, context: Dictionary = {}) -> void:
+	if _client == null:
+		_warn_before_init("capture_error")
+		return
+	_errors.note_capture(message, context)
+	_drain_errors()
+	_send_one()
+
+
+func _on_tick() -> void:
+	if _client == null:
+		return
+	# The engine's errors wait here for the main thread (Review Focus 3).
+	_drain_errors()
+	_client.tick()
+	_client.save_if_dirty()
+	_send_one()
+
+
+func _on_scene_changed() -> void:
+	if _errors == null:
+		return
+	var scene := get_tree().current_scene
+	_errors.add_crumb("screen", scene.scene_file_path if scene != null else "")
+
+
+## Registers the engine logger on 4.5+, and says once what a game on 4.3 / 4.4 loses.
+func _install_engine_logger() -> void:
+	if not _errors.capture_errors:
+		return
+	if not _engine_supports_logger():
+		print(PRE_4_5_NOTICE)
+		return
+	_logger = load(_own_dir().path_join(LOGGER_PATH)).new(_errors)
+	OS.call("add_logger", _logger)
+
+
+## One line, once, for a release export the engine keeps no stacks for: every report it sends will
+## arrive without one, and nothing else would ever say why.
+func _warn_if_the_export_has_no_call_stacks() -> void:
+	# Only a release export loses its stacks. The editor and a debug export track them whatever the
+	# setting says, so the line would be false there; and before 4.5 there is no `ScriptBacktrace`
+	# to read at all (`_engine_supports_logger()` is the same 4.5), so no setting can give that
+	# build a frame and the pre-4.5 line has already said what is missing.
+	if in_editor or debug_build or not _engine_supports_logger():
+		return
+	if bool(ProjectSettings.get_setting(CALL_STACKS_SETTING, false)):
+		return
+	print(NO_CALL_STACKS_NOTICE)
+
+
+## Whether the engine has `Logger` / `OS.add_logger` / `ScriptBacktrace`: 4.5 and up.
+func _engine_supports_logger() -> bool:
+	var version := engine_version
+	if version == Vector2i.ZERO:
+		var info := Engine.get_version_info()
+		version = Vector2i(int(info["major"]), int(info["minor"]))
+	return version.x > 4 or (version.x == 4 and version.y >= 5)
+
+
+## Builds the reports the engine's logger left for this thread, and puts them on disk now: a
+## game that dies right after an error still sends the batch it was in.
+func _drain_errors() -> void:
+	if _client.is_opted_out():
+		_errors.clear()
+		return
+	var reports := _errors.drain()
+	if reports.is_empty():
+		return
+	for report in reports:
+		_client.send_error(report)
+	_client.flush()
+	_client.save_now()
+
+
+## Posts the oldest batch that is due, unless one is already out.
+func _send_one() -> void:
+	# An `HTTPRequest` only sends from inside the tree, so a node that is out of it, or
+	# a batch already out, waits for a later tick untouched. This is the only place a
+	# request starts, so an opted-out player is stopped for the timer, `flush`, the
+	# lifecycle flush and a late `request_completed` all at once.
+	if _client == null or _client.is_opted_out() or not _sending.is_empty() or not is_inside_tree():
+		return
+	var send := _client.next_send()
+	if send.is_empty():
+		return
+	_sending = send["batch_id"]
+	var headers := PackedStringArray(["Content-Type: " + CONTENT_TYPE])
+	var err := _http.request_raw(_url, headers, HTTPClient.METHOD_POST, send["body"])
+	if err != OK:
+		# The request never left the app, so nothing landed and nothing needs classifying:
+		# handing the batch back as a retry sends it again later, one backoff step on.
+		_sending = ""
+		_client.send_result(send["batch_id"], "retry")
+
+
+func _on_request_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	var batch_id := _sending
+	_sending = ""
+	_client.send_result(batch_id, Wire.classify(result, code))
+	_send_one()
+
+
+func _notification(what: int) -> void:
+	# The app is closing or being backgrounded, and mobile OSes kill backgrounded apps
+	# without a further warning: one last batch, then the queue goes to disk.
+	match what:
+		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_land_everything()
+
+
+## A hidden tab is the last moment the page gets: flush, persist, then beacon, because
+## a page can be frozen before the request above completes.
+func _listen_for_a_hidden_tab() -> void:
+	_visibility = JavaScriptBridge.create_callback(_on_visibility_changed)
+	JavaScriptBridge.get_interface("document").addEventListener("visibilitychange", _visibility)
+
+
+func _on_visibility_changed(_args: Array) -> void:
+	if JavaScriptBridge.get_interface("document").visibilityState != "hidden":
+		return
+	_land_everything()
+	var navigator = JavaScriptBridge.get_interface("navigator")
+	# A beacon is never compressed. The outbox keeps the batches, so the normal send
+	# acknowledges them and the server dedupes whatever the beacon already delivered.
+	for body in _client.beacon_bodies():
+		navigator.sendBeacon(_url, body)
+
+
+func _land_everything() -> void:
+	if _client == null:
+		return
+	# An error that happened a moment ago is part of what a closing app has to land.
+	_drain_errors()
+	_client.flush()
+	_client.save_now()
+	_send_one()
+
+
+## This script's own folder: whatever name the install unpacked the add-on into.
+func _own_dir() -> String:
+	return get_script().resource_path.get_base_dir()
+
+
+func _warn_before_init(call: String) -> void:
+	push_warning("duckpanel: %s() before init(), ignored" % call)
+
+
+func _now_ms() -> int:
+	return int(Time.get_unix_time_from_system() * 1000.0)

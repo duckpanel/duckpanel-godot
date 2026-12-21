@@ -1,0 +1,92 @@
+extends SceneTree
+
+const SDK = preload("res://addons/duckpanel/duckpanel.gd")
+const Version = preload("res://addons/duckpanel/version.gd")
+
+var sdk := SDK.new()
+var reader := Thread.new()
+var logger := WarningLogger.new()
+
+
+class WarningLogger extends Logger:
+	func _log_error(function, _file, _line, code, rationale, _notify, _type, _traces) -> void:
+		if function == "push_warning":
+			print(JSON.stringify({"warning": code if not code.is_empty() else rationale}))
+
+
+func _initialize() -> void:
+	print(JSON.stringify({"hello": {
+		"sdk": SDK.Client.SDK_NAME,
+		"version": Version.VERSION,
+		"contract": "1.2",
+		"capabilities": [
+			"device_info", "app_version", "storage", "sync_storage",
+			"lifecycle", "gzip", "auto_errors", "dev_environment",
+		],
+		"skips": {
+			"C-PLAT-4": "GDScript has no exception objects.",
+			"C-PLAT-9": "Native Godot has no browser beacon.",
+			"C-PLAT-11": "Engine error hooks require native tests.",
+		},
+	}}))
+	# Give the headless game a project version for the app_version fallback.
+	ProjectSettings.set_setting("application/config/version", "1.0.0")
+	root.add_child(sdk)
+	OS.add_logger(logger)
+	reader.start(_read_commands)
+
+
+func _read_commands() -> void:
+	while true:
+		# The report-budget command exceeds the default 1024-byte buffer.
+		var line := OS.read_string_from_stdin(1024 * 1024)
+		if line.is_empty():
+			quit.call_deferred()
+			return
+		var command: Dictionary = JSON.parse_string(line)
+		_execute.call_deferred(command)
+		if command.cmd == "close":
+			return
+
+
+func _execute(command: Dictionary) -> void:
+	var value = null
+	var options: Dictionary = command.get("options", {})
+	var props: Dictionary = command.get("props", {})
+	match command.cmd:
+		"init": sdk.init(command.key, options.get("endpoint", ""), options)
+		"endpoint": value = SDK.resolve_endpoint(command.get("endpoint", ""))
+		"track": sdk.track(command.event, props, options)
+		"identify": sdk.identify(command.user_id)
+		"set": sdk.set_user_properties(props)
+		"set_once": sdk.set_user_properties_once(props)
+		"add":
+			if props.size() != 1:
+				_error(command.id, "Godot increments one property per call")
+				return
+			sdk.increment_user_property(props.keys()[0], props.values()[0])
+		"register": sdk.register(props)
+		"reset": sdk.reset()
+		"opt_out": sdk.opt_out()
+		"opt_in": sdk.opt_in()
+		"has_opted_out": value = sdk.is_opted_out()
+		"capture_error": sdk.capture_error(command.message, command.get("context", {}))
+		"flush": sdk.flush()
+		"background": sdk.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		"close": sdk.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		"ttl_days": value = SDK.Wire.ttl_days(command.ttl, int(command.time_ms))
+		_:
+			_error(command.id, "Unknown command: " + command.cmd)
+			return
+	print(JSON.stringify({"id": command.id, "ok": true, "value": value}))
+	if command.cmd == "close":
+		quit()
+
+
+func _error(id, message: String) -> void:
+	print(JSON.stringify({"id": id, "ok": false, "error": message}))
+
+
+func _finalize() -> void:
+	reader.wait_to_finish()
+	OS.remove_logger(logger)
