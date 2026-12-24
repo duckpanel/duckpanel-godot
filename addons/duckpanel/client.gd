@@ -47,6 +47,9 @@ var _errors
 var _queue: Array = []
 var _outbox: Array = []
 var _dropped := 0
+var _performance := {}
+var _sample_rate := 1.0
+var _sample := -1.0
 var _opt_out_by_default := false
 ## Only the player can choose "in" or "out". Until then the game's default applies.
 var _opt_choice := ""
@@ -67,14 +70,37 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 	_flush_at = _setting(opts, "flush_at", 50, 1, 500)
 	_flush_interval_ms = _setting(opts, "flush_interval_ms", 10_000, 1000, 600_000)
 	_max_queued_events = _setting(opts, "max_queued_events", 10_000, 100, 100_000)
+	if opts.get("performance") is Dictionary:
+		_performance = opts["performance"].duplicate()
+	var rate = opts.get("performance_sample_rate", 1.0)
+	if not (rate is int or rate is float) or not is_finite(rate):
+		push_warning("duckpanel: performance_sample_rate must be a finite number, using 1")
+	else:
+		_sample_rate = clampf(rate, 0.0, 1.0)
+		if rate != _sample_rate:
+			push_warning("duckpanel: performance_sample_rate out of range, using %s" % _sample_rate)
 	_session_id = Wire.uuid4()
 	_auto_props = _make_auto_props(str(opts.get("app_version", "")))
 	_opt_out_by_default = bool(opts.get("opt_out_by_default", false))
 	if opts.has("ttl"):
 		_ttl = Wire.valid_ttl(opts["ttl"], int(clock_ms.call()))
 	_load()
+	if _sample < 0:
+		_sample = randf()
+		while _sample == 1.0: # randf includes both endpoints.
+			_sample = randf()
+		_dirty = true
 	_last_track_at = _now()
 	_last_build_at = _last_track_at
+
+
+## For the add-on's own measuring.
+func measures(kind: String) -> bool:
+	if _opted_out or is_same(_performance.get(kind), false):
+		return false
+	if kind in ["app_start", "hangs"]:
+		return true
+	return kind in ["screen_load", "frames", "network"] and _sample < _sample_rate
 
 
 func _setting(opts: Dictionary, key: String, fallback: int, low: int, high: int) -> int:
@@ -480,6 +506,9 @@ func _load() -> void:
 		push_warning("duckpanel: %s is not a saved state, starting fresh" % path)
 		return
 	var saved: Dictionary = json.data
+	var sample = saved.get("sample")
+	if sample is float and sample >= 0 and sample < 1:
+		_sample = sample
 	if typeof(saved.get("distinct_id")) == TYPE_STRING and not str(saved["distinct_id"]).is_empty():
 		_distinct = saved["distinct_id"]
 		_anon = str(saved.get("anon_id", _distinct))
@@ -525,6 +554,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(_storage_dir)
 	var path := _file_path()
 	var text := JSON.stringify({
+		"sample": _sample,
 		"distinct_id": _distinct,
 		"anon_id": _anon,
 		"super": _super_props,

@@ -171,3 +171,41 @@ func test_beacon_bodies_are_the_uncompressed_json() -> void:
 		return
 	t.assert_eq(JSON.parse_string(bodies[0])["events"][0]["event"], "a", "the body is plain JSON")
 	t.assert_eq(c.outbox_size(), 1, "the outbox keeps it for the normal send")
+
+
+func test_install_sample() -> void:
+	var c := _setup()
+	c.save_if_dirty()
+	var sample = _stored().get("sample")
+	t.assert_true(sample is float and sample >= 0 and sample < 1, "saved draw")
+	var again := _open("dpk_test")
+	again.reset()
+	again.save_now()
+	t.assert_eq(_stored().get("sample"), sample, "restart and reset keep the draw")
+	again.opt_out()
+	t.assert_eq(_stored().get("sample"), sample, "opt-out keeps the draw")
+	var out := _open("dpk_test")
+	out.opt_in()
+	t.assert_eq(_stored().get("sample"), sample, "opted-out start keeps the draw")
+
+
+func test_saved_sample_threshold_and_repair() -> void:
+	var id := _setup().distinct_id()
+	for sample in [0.5, 0.49, "missing", null, "0.2", false, -1, 1, 2]:
+		var state := {"distinct_id": id}
+		if not is_same(sample, "missing"):
+			state.sample = sample
+		var file := FileAccess.open(_path("dpk_test"), FileAccess.WRITE)
+		file.store_string(JSON.stringify(state))
+		file.close()
+		var catcher = load("res://test/warning_catcher.gd").new()
+		OS.add_logger(catcher)
+		var c := Client.new("dpk_test", {"performance_sample_rate": 0.5}, dir, clock.ms)
+		OS.remove_logger(catcher)
+		t.assert_eq(catcher.count("not a saved state"), 0, "compatible state")
+		t.assert_eq(c.distinct_id(), id, "identity preserved")
+		c.save_if_dirty()
+		var draw = _stored().get("sample")
+		t.assert_true(draw is float and draw >= 0 and draw < 1, "valid draw after load")
+		if sample is float:
+			t.assert_eq(c.measures("network"), sample < 0.5, "strict sample threshold")

@@ -130,3 +130,33 @@ func test_node_timing() -> void:
 	t.assert_eq(node._client._queue[0].event, "$timing", "node queues timing")
 	t.assert_eq(node._client._queue[0].props["$duration_ms"], 42, "node passes clock")
 	node.free()
+
+
+func test_performance_switches() -> void:
+	var kinds := ["app_start", "screen_load", "hangs", "frames", "network"]
+	var defaults := _client()
+	var catcher = _warnings()
+	var switched := _client({"performance": {"frames": false, "web_vitals": false, "other": true}})
+	OS.remove_logger(catcher)
+	t.assert_eq(catcher.warnings.size(), catcher.count("no saved state"), "ignored keys are silent")
+	var zero := _client({"performance_sample_rate": 0})
+	var one := _client({"performance_sample_rate": 1})
+	var off := _client({"performance": {"app_start": false, "hangs": false}, "performance_sample_rate": 0})
+	for kind in kinds:
+		t.assert_true(defaults.measures(kind), kind + " defaults on")
+		t.assert_eq(switched.measures(kind), kind != "frames", kind + " switch")
+		t.assert_eq(zero.measures(kind), kind in ["app_start", "hangs"], kind + " at zero")
+		t.assert_true(one.measures(kind), kind + " at one")
+		t.assert_true(not off.measures(kind), kind + " disabled")
+	defaults.opt_out()
+	for kind in kinds:
+		t.assert_true(not defaults.measures(kind), kind + " opted out")
+
+
+func test_invalid_sample_rates() -> void:
+	for rate in [1.5, -1, "x", null, NAN, INF]:
+		var catcher = _warnings()
+		var c := _client({"performance_sample_rate": rate})
+		OS.remove_logger(catcher)
+		t.assert_eq(catcher.count("duckpanel: performance_sample_rate"), 1, str(rate))
+		t.assert_eq(c.measures("frames"), not (rate is int and rate == -1), str(rate))
