@@ -113,6 +113,7 @@ func test_ttl_days() -> void:
 
 
 func test_route_names() -> void:
+	t.assert_eq(Wire.route_name(""), "/", "empty path")
 	var routes := {
 		"/orders/8841": "/orders/*",
 		"/orders/8841?tab=items": "/orders/*",

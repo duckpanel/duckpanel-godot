@@ -416,9 +416,8 @@ static func route_name(path: String) -> String:
 
 
 func _scene_entered(path: String) -> void:
-	var label := route_name(path)
-	if _client != null and not label.is_empty():
-		_client.screen(label.left(200))
+	if _client != null and not path.is_empty():
+		_client.screen(route_name(path))
 
 
 func _on_scene_changed() -> void:
@@ -428,7 +427,7 @@ func _on_scene_changed() -> void:
 	if scene == null:
 		return
 	if scene.scene_file_path.is_empty():
-		_client.screen(str(scene.name).left(200))
+		_client.screen(str(scene.name))
 	else:
 		_scene_entered(scene.scene_file_path)
 	if engine_hooks and not _closed and not _inactive and _client.measures("screen_load"):

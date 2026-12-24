@@ -54,7 +54,8 @@ static func route_name(path: String) -> String:
 	for i in parts.size():
 		if id_like(parts[i]):
 			parts[i] = "*"
-	return "/".join(parts)
+	var route := "/".join(parts)
+	return "/" if route.is_empty() else route
 
 
 static func uuid4() -> String:

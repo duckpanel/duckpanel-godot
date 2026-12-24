@@ -940,3 +940,41 @@ func test_scene_route_and_empty_path() -> void:
 	t.assert_eq(report["$trail"].size(), 1, "empty path ignored")
 	t.assert_eq(report["$trail"][0].get("message"), "/orders/*", "normalized crumb")
 	node.free()
+
+
+func test_scene_name_cut_warns() -> void:
+	var r := Responder.new()
+	var node := _node(r)
+	var scene := Node.new()
+	scene.name = "界".repeat(201)
+	t.root.add_child(scene)
+	var previous: Node = t.current_scene
+	t.current_scene = scene
+	var catcher = load("res://test/warning_catcher.gd").new()
+	OS.add_logger(catcher)
+	node._on_scene_changed()
+	t.assert_eq(node._errors.screen_name, "界".repeat(200), "root name cut")
+	scene.scene_file_path = "res://" + "x".repeat(201) + ".tscn"
+	node._on_scene_changed()
+	OS.remove_logger(catcher)
+	t.assert_eq(node._errors.screen_name, scene.scene_file_path.left(200), "path cut")
+	t.assert_eq(catcher.count("screen() name cut to 200"), 2, "both scene names warn")
+	t.current_scene = previous
+	scene.free()
+	_stop(node, r)
+
+
+func test_screen_state_across_consent_and_reset() -> void:
+	var r := Responder.new()
+	var node := _node(r)
+	node.screen("Home")
+	node.opt_out()
+	t.assert_eq(node._errors.screen_name, "Home", "opt out keeps screen")
+	node.screen("Menu")
+	t.assert_eq(node._errors.screen_name, "Menu", "screen changes while opted out")
+	t.assert_eq(node._errors.trail(), [], "no screen crumb")
+	t.assert_eq(node._client.pending_events(), 0, "no screen load")
+	node.opt_in()
+	node.reset()
+	t.assert_eq(node._errors.screen_name, "Menu", "reset keeps screen")
+	_stop(node, r)
