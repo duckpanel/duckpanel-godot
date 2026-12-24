@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Attachments = preload("res://addons/duckpanel/attachments.gd")
+const Client = preload("res://addons/duckpanel/client.gd")
 const Errors = preload("res://addons/duckpanel/errors.gd")
 const FakeClock = preload("res://test/test_client.gd").FakeClock
 
@@ -178,3 +179,81 @@ func test_report_admission_and_budget() -> void:
 		t.assert_true(report.has("$attachments") and not report.has("$context"), "listing survives trim")
 		mono += 2000
 	t.assert_eq(masks.size(), Errors.PER_MINUTE, "only admitted reports")
+
+
+func test_batch_answer_and_cleanup() -> void:
+	var a := _camera()
+	var c := Client.new("test", {}, t.fresh_dir(), clock.ms)
+	c.attach_attachments(a)
+	for token in ["", "bad\nheader", "bad\u007f", 1, "good"]:
+		var report := _report(a)
+		var id = report["$attachments"][0].id
+		c.send_error(report)
+		mono += 2000
+		c.send_error(_report(a))
+		mono += 2000
+		c.flush()
+		c.send_result(c.next_send().batch_id, "ok", {"attachments": [{"id": id, "token": token}]})
+		if token is String and token == "good":
+			t.assert_eq(a.next_upload().id, id, "wanted")
+			t.assert_eq(a.next_upload(), {}, "one at a time")
+			a.upload_result(id, "ok")
+		t.assert_eq(a.held, {}, "unwanted or completed")
+	for result in ["ok", "drop", "evict", "queued", "reset", "opt_out"]:
+		c.send_error(_report(a))
+		mono += 2000
+		if result != "queued":
+			c.flush()
+		match result:
+			"evict", "queued":
+				c._max_queued_events = 0
+				c._trim()
+				c._max_queued_events = 100
+			"reset", "opt_out":
+				c.call(result)
+			_:
+				c.send_result(c.next_send().batch_id, result)
+		t.assert_eq(a.held, {}, result)
+
+
+func test_old_outbox() -> void:
+	var dir = t.fresh_dir()
+	var c = Client.new("test", {}, dir, clock.ms)
+	c.track("event")
+	c.flush()
+	c._outbox[0].erase("attachments")
+	c.save_now()
+	c = Client.new("test", {}, dir, clock.ms)
+	c.attach_attachments(_camera())
+	c.send_result(c.next_send().batch_id, "ok")
+	t.assert_eq(c.pending_events(), 0, "old file")
+
+
+func test_upload_limits() -> void:
+	var a := _camera()
+	for status in [200, 409, 503, 0]:
+		var id = _report(a)["$attachments"][0].id
+		mono += 2000
+		a.answered([id], {"attachments": [{"id": id, "token": "t"}]})
+		if status == 0:
+			clock.now += 86400000
+			a.expire()
+		else:
+			for i in (5 if status == 503 else 1):
+				t.assert_eq(a.next_upload().id, id, "due")
+				a.upload_result(id, Attachments.Wire.classify(HTTPRequest.RESULT_SUCCESS, status))
+				t.assert_eq(a.next_upload(), {}, "no immediate retry")
+				clock.now += 60000
+		t.assert_eq(a.held, {}, "completed or expired")
+
+
+func test_answer_only_applies_to_its_batch() -> void:
+	var a := _camera()
+	var first = _report(a)["$attachments"][0].id
+	mono += 2000
+	var second = _report(a)["$attachments"][0].id
+	a.answered([first], {"attachments": [{"id": second, "token": "wrong"}]})
+	t.assert_eq(a.held.keys(), [second], "only the other batch remains")
+	t.assert_eq(a.next_upload(), {}, "its token was ignored")
+	a.answered([second], {"attachments": "invalid"})
+	t.assert_eq(a.held, {}, "malformed answer")

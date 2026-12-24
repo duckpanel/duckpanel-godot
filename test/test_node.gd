@@ -18,6 +18,7 @@ var _key := ""
 class Responder:
 	var server := TCPServer.new()
 	var port := 0
+	var answer := ""
 	var codes: Array[int] = []
 	var requests: Array[Dictionary] = []
 
@@ -61,13 +62,15 @@ class Responder:
 			"method": request_line[0] if request_line.size() > 0 else "",
 			"path": request_line[1] if request_line.size() > 1 else "",
 			"head": head.to_lower(),
+			"raw_head": head,
+			"at": Time.get_ticks_msec(),
 			"body": body.slice(0, length),
 		})
 		_answer()
 
 	func _answer() -> void:
 		var status: int = codes.pop_front() if not codes.is_empty() else 200
-		var response := "HTTP/1.1 %d Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % status
+		var response := "HTTP/1.1 %d Status\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % [status, answer.to_utf8_buffer().size(), answer]
 		_peer.put_data(response.to_utf8_buffer())
 		_peer.disconnect_from_host()
 		_peer = null
@@ -506,4 +509,44 @@ func test_network_cancelled_request() -> void:
 	await _until(game, func(): return node._pending_calls.is_empty())
 	t.assert_eq(node._client._summaries.calls.keys(), [["127.0.0.1:%d/next" % game.port, "GET"]], "only the second request")
 	game.stop()
+	_stop(node, r)
+
+
+func test_requested_upload() -> void:
+	for status in [200, 503]:
+		var r := Responder.new()
+		r.codes = [200, status, 200]
+		r.answer = '{"attachments":[{"id":"wanted","token":"Token"}]}'
+		var node := _node(r)
+		var bytes := PackedByteArray([0, 255, 10])
+		for id in ["wanted", "other"]:
+			node._attachments.held[id] = {"at": node._now_ms(), "bytes": bytes, "type": "image/jpeg"}
+			node._client.send_error({"$attachments": [{"id": id}]})
+		node.flush()
+		await _until(r, func(): return node._attachments.held.is_empty())
+		t.assert_eq(r.requests.size(), 3 if status == 503 else 2, "only wanted, retry on 503")
+		for req in r.requests.slice(1):
+			t.assert_eq(req.method, "PUT", "method")
+			t.assert_eq(req.path, "/v1/attachments/wanted?key=" + _key, "upload URL")
+			t.assert_true(req.raw_head.contains("Authorization: Bearer Token"), "token")
+			t.assert_true(req.head.contains("content-type: image/jpeg"), "type")
+			t.assert_eq(req.body, bytes, "raw bytes")
+		if r.requests.size() == 3:
+			t.assert_true(r.requests[2].at - r.requests[1].at >= 800, "backoff")
+		_stop(node, r)
+
+
+func test_opt_out_stops_upload() -> void:
+	var r := Stalled.new()
+	var node := _node(r)
+	var a = node._attachments
+	a.held.x = {"at": node._now_ms(), "bytes": PackedByteArray([1]), "type": "image/jpeg"}
+	a.answered(["x"], {"attachments": [{"id": "x", "token": "t"}]})
+	node._on_tick()
+	await _until(r, func(): return not r.held.is_empty())
+	node.opt_out()
+	t.assert_eq(node._upload_http.get_http_client_status(), HTTPClient.STATUS_DISCONNECTED, "cancelled")
+	var until := Time.get_ticks_msec() + 1500
+	await _until(r, func(): return Time.get_ticks_msec() >= until)
+	t.assert_eq(r.requests.size(), 1, "no further PUT")
 	_stop(node, r)

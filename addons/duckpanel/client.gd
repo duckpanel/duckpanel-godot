@@ -46,6 +46,7 @@ var _super_props := {}
 var _auto_props := {}
 ## The error capture, when `init` started one: it sees every tracked event as a crumb.
 var _errors
+var _attachments
 var _queue: Array = []
 var _outbox: Array = []
 var _dropped := 0
@@ -180,6 +181,10 @@ func send_error(props: Dictionary) -> void:
 ## The error capture this client's events feed as crumbs, and whose reports it sends.
 func attach_errors(errors) -> void:
 	_errors = errors
+
+
+func attach_attachments(a) -> void:
+	_attachments = a
 
 
 func _mono_now() -> float:
@@ -351,6 +356,8 @@ func increment_user_property(name: String, by: float = 1.0) -> void:
 ## A logout: a new anonymous id, no super props, a new session. The queue and the
 ## outbox stay, because they belong to the id that is going away and are still sent.
 func reset() -> void:
+	if _attachments != null:
+		_attachments.clear()
 	_anon = Wire.uuid4()
 	_distinct = _anon
 	_super_props = {}
@@ -369,6 +376,8 @@ func distinct_id() -> String:
 ## written now, so nothing unsent survives the opt-out on disk. A request already on the
 ## wire cannot be recalled; its batch is gone, so its answer finds nothing to retry.
 func opt_out() -> void:
+	if _attachments != null:
+		_attachments.clear()
 	_summaries = Summaries.new()
 	_timers.clear()
 	_opt_choice = "out"
@@ -451,7 +460,7 @@ func next_send() -> Dictionary:
 	return {}
 
 
-func send_result(batch_id: String, result: String) -> void:
+func send_result(batch_id: String, result: String, answer: Variant = null) -> void:
 	if _in_flight == batch_id:
 		_in_flight = ""
 	for entry in _outbox:
@@ -460,6 +469,12 @@ func send_result(batch_id: String, result: String) -> void:
 		_dirty = true
 		match result:
 			"ok", "drop":
+				if _attachments != null:
+					var ids = entry.get("attachments", [])
+					if result == "ok":
+						_attachments.answered(ids, answer)
+					else:
+						_attachments.forget(ids)
 				_outbox.erase(entry)
 			_:
 				# `attempts` counts the retries already made, so the first wait is 1 s.
@@ -529,10 +544,22 @@ func _enqueue(event: String, now: int, props: Dictionary, ttl_days: int = 0) -> 
 		_build_batch()
 
 
+func _attachment_ids(events: Array) -> Array:
+	var ids := []
+	for event in events:
+		var items = event.props.get("$attachments")
+		if items is Array:
+			for item in items:
+				if item is Dictionary and item.get("id") is String:
+					ids.append(item.id)
+	return ids
+
+
 func _build_batch() -> void:
 	if _queue.is_empty():
 		return
 	var events := _queue.slice(0, _flush_at)
+	var ids := _attachment_ids(events)
 	var batch_id := Wire.uuid4()
 	var sdk := {"name": SDK_NAME, "version": Version.VERSION}
 	if _dropped > 0:
@@ -540,6 +567,8 @@ func _build_batch() -> void:
 	var body := JSON.stringify({"batch_id": batch_id, "sdk": sdk, "events": events})
 	if body.is_empty():
 		# A property JSON cannot encode: the events are lost, and counted as lost.
+		if _attachments != null:
+			_attachments.forget(ids)
 		_dropped += events.size()
 		_queue = _queue.slice(events.size())
 		return
@@ -552,6 +581,7 @@ func _build_batch() -> void:
 		"attempts": 0,
 		"next_at": 0,
 		"count": events.size(),
+		"attachments": ids,
 	})
 	_dirty = true
 	_last_build_at = _now()
@@ -564,10 +594,14 @@ func _trim() -> void:
 	var total := pending_events()
 	while total > _max_queued_events and not _outbox.is_empty():
 		var oldest: Dictionary = _outbox.pop_front()
+		if _attachments != null:
+			_attachments.forget(oldest.get("attachments", []))
 		_dropped += oldest["count"]
 		total -= oldest["count"]
 	while total > _max_queued_events and not _queue.is_empty():
-		_queue.pop_front()
+		var event = _queue.pop_front()
+		if _attachments != null:
+			_attachments.forget(_attachment_ids([event]))
 		_dropped += 1
 		total -= 1
 

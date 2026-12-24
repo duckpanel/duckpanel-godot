@@ -2,6 +2,7 @@ extends RefCounted
 ## Decide whether an admitted error can carry a screenshot and hold its encoded bytes.
 
 const Wire = preload("wire.gd")
+const MAX_AGE_MS := 86400000
 const MAX_BYTES := 307200
 const MAX_HELD_BYTES := 5242880
 
@@ -10,6 +11,7 @@ var no_capture_shown := func() -> bool: return false
 var clock_ms: Callable
 var mono_ms: Callable
 var held := {}
+var uploading := ""
 
 var _enabled := false
 var _all := false
@@ -103,3 +105,73 @@ func attach(report: Dictionary, screen: String) -> void:
 	var id := Wire.uuid4()
 	held[id] = {"bytes": bytes, "type": picture.type, "at": clock_ms.call()}
 	report["$attachments"] = [{"id": id, "kind": "screenshot", "bytes": bytes.size()}]
+
+
+func answered(ids: Array, answer: Variant) -> void:
+	var wanted = answer.get("attachments") if answer is Dictionary else null
+	var remaining := ids.duplicate()
+	if wanted is Array:
+		for item in wanted:
+			if not item is Dictionary:
+				continue
+			var id = item.get("id")
+			var token = item.get("token")
+			if id is String and id in remaining and held.has(id) and _valid_token(token):
+				held[id].merge({"token": token, "attempts": 0, "next_at": 0}, true)
+				remaining.erase(id)
+	forget(remaining)
+
+
+func _valid_token(token: Variant) -> bool:
+	if not token is String or token.is_empty():
+		return false
+	for i in token.length():
+		var code: int = token.unicode_at(i)
+		if code < 32 or code == 127:
+			return false
+	return true
+
+
+func forget(ids: Array) -> void:
+	for id in ids:
+		held.erase(id)
+
+
+func clear() -> void:
+	held.clear()
+	uploading = ""
+
+
+func expire() -> void:
+	var now: int = clock_ms.call()
+	for id in held.keys():
+		if now - held[id].at >= MAX_AGE_MS:
+			held.erase(id)
+
+
+func next_upload() -> Dictionary:
+	if not uploading.is_empty():
+		return {}
+	expire()
+	var now: int = clock_ms.call()
+	for id in held:
+		var item: Dictionary = held[id]
+		if item.has("token") and item.next_at <= now:
+			uploading = id
+			return {"id": id, "token": item.token, "type": item.type, "bytes": item.bytes}
+	return {}
+
+
+func upload_result(id: String, result: String) -> void:
+	if id == uploading:
+		uploading = ""
+	if not held.has(id):
+		return
+	var item: Dictionary = held[id]
+	if result == "retry":
+		item.attempts += 1
+		var now: int = clock_ms.call()
+		if item.attempts < 5 and now - item.at < MAX_AGE_MS:
+			item.next_at = now + Wire.backoff_ms(item.attempts - 1, randf())
+			return
+	held.erase(id)

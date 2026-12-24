@@ -41,6 +41,8 @@ var _attachments: Attachments
 ## The engine logger while it is registered (`Logger` itself is 4.5+, so it is untyped here).
 var _logger
 var _base := ""
+var _key := ""
+var _upload_http: HTTPRequest
 var _pending_calls := {}
 const METHODS := ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "CONNECT", "PATCH"]
 var _url := ""
@@ -204,11 +206,13 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	var base = resolve_endpoint(endpoint)
 	if base == null:
 		return
+	_key = key
 	_base = base
 	_url = "%s/v1/batch?key=%s" % [base, key.uri_encode()]
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_attachments = Attachments.new(opts, _now_ms, _client._mono_now)
+	_client.attach_attachments(_attachments)
 	_errors.attach = _attachments.attach
 	_client.attach_errors(_errors)
 	if _cold_ms >= 0:
@@ -219,6 +223,10 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_http.timeout = REQUEST_TIMEOUT_S
 	_http.request_completed.connect(_on_request_completed)
 	add_child(_http)
+	_upload_http = HTTPRequest.new()
+	_upload_http.timeout = REQUEST_TIMEOUT_S
+	_upload_http.request_completed.connect(_on_upload_completed)
+	add_child(_upload_http)
 	if OS.has_feature("web"):
 		_listen_for_a_hidden_tab()
 	_install_engine_logger()
@@ -345,6 +353,7 @@ func reset() -> void:
 		_warn_before_init("reset")
 		return
 	_client.reset()
+	_upload_http.cancel_request()
 
 
 ## The player turned analytics off: the client drops what it holds and stops filling, and
@@ -354,6 +363,7 @@ func opt_out() -> void:
 		_warn_before_init("opt_out")
 		return
 	_client.opt_out()
+	_upload_http.cancel_request()
 	_update_processing()
 
 
@@ -403,6 +413,8 @@ func capture_error(message: String, context: Dictionary = {}) -> void:
 func _on_tick() -> void:
 	if _client == null:
 		return
+	_attachments.expire()
+	_upload_one()
 	# The engine's errors wait here for the main thread (Review Focus 3).
 	_drain_errors()
 	_client.tick()
@@ -512,11 +524,35 @@ func _send_one() -> void:
 		_client.send_result(send["batch_id"], "retry")
 
 
-func _on_request_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+func _on_request_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	var batch_id := _sending
 	_sending = ""
-	_client.send_result(batch_id, Wire.classify(result, code))
+	var outcome := Wire.classify(result, code)
+	var answer: Variant = null
+	if outcome == "ok" and not _attachments.held.is_empty():
+		var json := JSON.new()
+		if json.parse(body.get_string_from_utf8()) == OK:
+			answer = json.data
+	_client.send_result(batch_id, outcome, answer)
 	_send_one()
+	_upload_one()
+
+
+func _upload_one() -> void:
+	if _client == null or _client.is_opted_out() or not is_inside_tree():
+		return
+	var upload := _attachments.next_upload()
+	if upload.is_empty():
+		return
+	var url := "%s/v1/attachments/%s?key=%s" % [_base, upload.id, _key.uri_encode()]
+	var headers := PackedStringArray(["Content-Type: " + upload.type, "Authorization: Bearer " + upload.token])
+	if _upload_http.request_raw(url, headers, HTTPClient.METHOD_PUT, upload.bytes) != OK:
+		_attachments.upload_result(upload.id, "retry")
+
+
+func _on_upload_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	_attachments.upload_result(_attachments.uploading, Wire.classify(result, code))
+	_upload_one()
 
 
 func _notification(what: int) -> void:
