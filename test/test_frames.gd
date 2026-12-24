@@ -17,7 +17,7 @@ func _node(performance := {}, engine_hooks := true) -> Duckpanel:
 	node.monotonic_ms = _ms
 	t.root.add_child(node)
 	t.assert_true(not node.is_processing(), "idle before init")
-	performance["app_start"] = false
+	performance = performance.merged({"app_start": false}, true)
 	node.init(key, "http://127.0.0.1", {"performance": performance, "capture_errors": false})
 	return node
 

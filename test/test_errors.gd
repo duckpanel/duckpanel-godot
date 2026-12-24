@@ -27,7 +27,7 @@ func _node(r: Responder, opts: Dictionary = {}) -> Duckpanel:
 	var node := Duckpanel.new()
 	node.name = "Duckpanel"
 	t.root.add_child(node)
-	node.init(_key, r.endpoint(), opts)
+	node.init(_key, r.endpoint(), opts.merged({"performance": {"app_start": false}}))
 	return node
 
 
