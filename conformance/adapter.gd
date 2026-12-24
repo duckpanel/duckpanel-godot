@@ -3,6 +3,7 @@ extends SceneTree
 const SDK = preload("res://addons/duckpanel/duckpanel.gd")
 const Version = preload("res://addons/duckpanel/version.gd")
 
+var now := 0.0
 var sdk := SDK.new()
 var reader := Thread.new()
 var logger := WarningLogger.new()
@@ -18,7 +19,7 @@ func _initialize() -> void:
 	print(JSON.stringify({"hello": {
 		"sdk": SDK.Client.SDK_NAME,
 		"version": Version.VERSION,
-		"contract": "1.2",
+		"contract": "1.3",
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment",
@@ -31,6 +32,7 @@ func _initialize() -> void:
 	}}))
 	# Give the headless game a project version for the app_version fallback.
 	ProjectSettings.set_setting("application/config/version", "1.0.0")
+	sdk.monotonic_ms = func(): return now
 	root.add_child(sdk)
 	OS.add_logger(logger)
 	reader.start(_read_commands)
@@ -56,6 +58,14 @@ func _execute(command: Dictionary) -> void:
 	match command.cmd:
 		"init": sdk.init(command.key, options.get("endpoint", ""), options)
 		"endpoint": value = SDK.resolve_endpoint(command.get("endpoint", ""))
+		"clock":
+			now += command.advance_ms
+			sdk._on_tick()
+		"screen": sdk.screen(command.name)
+		"route": sdk._scene_entered(command.path)
+		"route_name": value = SDK.route_name(command.route)
+		"time": sdk.time(command.name)
+		"time_end": sdk.time_end(command.name, props)
 		"track": sdk.track(command.event, props, options)
 		"identify": sdk.identify(command.user_id)
 		"set": sdk.set_user_properties(props)
@@ -70,7 +80,12 @@ func _execute(command: Dictionary) -> void:
 		"opt_out": sdk.opt_out()
 		"opt_in": sdk.opt_in()
 		"has_opted_out": value = sdk.is_opted_out()
-		"capture_error": sdk.capture_error(command.message, command.get("context", {}))
+		"capture_error":
+			if command.get("unhandled", false):
+				sdk._errors.note_engine_error("", "", 0, command.message, "", [])
+				sdk._drain_errors()
+			else:
+				sdk.capture_error(command.message, command.get("context", {}))
 		"flush": sdk.flush()
 		"background": sdk.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 		"close": sdk.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)

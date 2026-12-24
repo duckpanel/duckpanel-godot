@@ -1,6 +1,6 @@
 # @duckpanel/godot
 
-Meets duckpanel contract 1.2. Requires **Godot 4.3 or newer**.
+Meets duckpanel contract 1.3 ([report](https://github.com/duckpanel/duckpanel-godot/blob/main/docs/conformance/contract-1.3.txt)). Requires **Godot 4.3 or newer**.
 
 ## Quick start
 
@@ -52,6 +52,38 @@ value selects the hosted default.
 
 See [Self-hosting](https://github.com/duckpanel/duckpanel-godot#self-hosting)
 for path prefixes and how invalid URLs stop sending.
+
+## Custom timings
+
+Start a timer before an operation and end it when the work finishes.
+
+```gdscript
+Duckpanel.time("load_level")
+await load_level(3)
+Duckpanel.time_end("load_level", {"level": 3})
+```
+
+`time_end` sends a `$timing` event with the elapsed milliseconds and any optional
+properties. Starting the same name again restarts the timer. Opting out cancels all timers.
+
+## Screens
+
+Call `Duckpanel.screen("Inventory")` when a menu opens. The SDK adds a breadcrumb
+and includes the current screen as `$screen_name` in error reports.
+
+On Godot 4.5 and newer, scene changes set the screen automatically from the
+scene file path or, for an unsaved scene, the root node name. For your own
+menus, `Duckpanel.route_name("/players/123?tab=stats")` returns `"/players/*"`.
+It strips the query and fragment and replaces ID-like path segments with `*`.
+
+## Performance options
+
+This version measures nothing automatically. `Duckpanel.init` accepts a
+`performance` dictionary with `app_start`, `screen_load`, `hangs`, `frames` and
+`network` switches (all default to `true`). It ignores `web_vitals` and unknown
+switches. The separate `performance_sample_rate` option (0 to 1, default 1)
+controls sampling for screen loads, frames and network calls. These options
+leave custom timings unchanged.
 
 ## Lifetime of an event
 
