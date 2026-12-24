@@ -101,7 +101,10 @@ func _execute(command: Dictionary) -> void:
 				sdk._drain_errors()
 			else:
 				sdk.capture_error(command.message, command.get("context", {}))
-		"flush": sdk.flush()
+		"flush":
+			sdk.flush()
+			if not sdk._sending.is_empty():
+				await sdk._http.request_completed
 		"background": sdk.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 		"close": sdk.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 		"ttl_days": value = SDK.Wire.ttl_days(command.ttl, int(command.time_ms))
