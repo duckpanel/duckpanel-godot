@@ -256,8 +256,12 @@ func _call_completed(result: int, code: int, _headers: PackedStringArray, _body:
 	_measure_call(url, method, _client._mono_now() - start, code if result == HTTPRequest.RESULT_SUCCESS else 0)
 
 
+func _is_own_url(url: String) -> bool:
+	return url == _base or (url.begins_with(_base) and url[_base.length()] in ["/", "?", "#"])
+
+
 func _measure_call(url: String, method: String, ms: float, status: int) -> void:
-	if _client == null or not _client.measures("network") or url.begins_with(_base):
+	if _client == null or not _client.measures("network") or _is_own_url(url):
 		return
 	var endpoint := Wire.endpoint_name(url)
 	if endpoint.is_empty():

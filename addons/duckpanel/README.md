@@ -97,6 +97,8 @@ because a breakpoint looks like a hang.
 
 Only requests made through `Duckpanel.request` contribute to network statistics.
 Use your existing `HTTPRequest` node and keep its signal handlers and return code.
+After cancelling a request made through `Duckpanel.request`, use `Duckpanel.request`
+for the next request on that node too, or it may be measured as the cancelled one.
 
 ```gdscript
 $HTTPRequest.request_completed.connect(_on_request_completed)

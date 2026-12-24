@@ -382,6 +382,22 @@ func test_invalid_then_prefixed_endpoint() -> void:
 	_stop(node, r)
 
 
+func test_network_self_calls() -> void:
+	var r := Responder.new()
+	var node := _node_with(r, {})
+	var calls: Dictionary = node._client._summaries.calls
+	node._base = "http://127.0.0.1:808"
+	for suffix in ["", "/v1/batch", "?x", "#y"]:
+		node._measure_call(node._base + suffix, "get", 1, 200)
+	t.assert_true(calls.is_empty(), "skip the base and its paths, queries and fragments")
+	node._measure_call(node._base + "0/x", "get", 1, 200)
+	t.assert_eq(calls.size(), 1, "measure a longer port")
+	node._base = "https://ingest.example.io"
+	node._measure_call(node._base + ".other.net/a", "get", 1, 200)
+	t.assert_eq(calls.size(), 2, "measure a longer host")
+	_stop(node, r)
+
+
 func test_network_naming() -> void:
 	var r := Responder.new()
 	var rename := func(url, method, name):
