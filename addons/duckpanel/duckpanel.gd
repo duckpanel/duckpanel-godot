@@ -63,8 +63,6 @@ var monotonic_ms := Callable()
 ## Disable automatic measurements before entering the tree, for tests and the conformance adapter.
 var engine_hooks := true
 var drawn_frames := DisplayServer.get_name() != "headless"
-## Set before init. After init, replace _attachments.source directly.
-var screenshot_source := _screenshot
 var _cold_pending := false
 var _cold_ms := -1.0
 var _resume_ms := -1.0
@@ -216,7 +214,7 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_attachments = Attachments.new(opts, _now_ms, _client._mono_now)
-	_attachments.source = screenshot_source
+	_attachments.source = _screenshot
 	_attachments.no_capture_shown = _no_capture_shown
 	_client.attach_attachments(_attachments)
 	_errors.attach = _attachments.attach

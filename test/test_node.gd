@@ -146,6 +146,13 @@ func _stop(node: Node, r: Responder) -> void:
 		DirAccess.remove_absolute("user://duckpanel")
 
 
+func test_init_uses_node_screenshot() -> void:
+	var r := Responder.new()
+	var sdk := _node(r)
+	t.assert_eq(sdk._attachments.source, sdk._screenshot, "init uses the node's screenshot callable")
+	_stop(sdk, r)
+
+
 func test_node_sends_gzip_to_batch_route() -> void:
 	var r := Responder.new()
 	var node := _node(r)

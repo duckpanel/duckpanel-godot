@@ -111,7 +111,8 @@ rectangle or a field inside a `SubViewport`, Duckpanel skips the screenshot.
 An optional `before_attachment(info) -> bool` callback must return exactly
 `true` to keep the screenshot. After `before_send`, it receives a dictionary
 with `kind` (`"screenshot"`), `screen_name` (or `null`), `error_type`, `handled`
-and `fatal`.
+and `fatal`. A `before_attachment` that is set but is not a Callable drops
+every attachment.
 
 JPEGs are limited to 1,280 pixels on the longest side and 300 KiB each.
 Duckpanel holds up to 10 screenshots (5 MiB total) in memory only, for up to
