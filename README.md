@@ -135,9 +135,40 @@ scene file path or, for an unsaved scene, the root node name. For your own
 menus, `Duckpanel.route_name("/players/123?tab=stats")` returns `"/players/*"`.
 It strips the query and fragment and replaces ID-like path segments with `*`.
 
-## Performance options
+## Performance
 
-This version measures nothing automatically. `Duckpanel.init` accepts a
+Duckpanel automatically measures cold starts from engine startup to the first
+frame, frame times and hangs. Warm starts measure time from resume to the next
+frame on Android and iOS only. On Godot 4.5+, Duckpanel times scene changes
+from the previous frame to the first frame of the new scene. Calling
+`Duckpanel.screen()` manually does not record a load.
+
+For starts and scene loads, a drawn frame ends at `RenderingServer.frame_post_draw`.
+In headless games and on dedicated servers, Duckpanel uses the start of the
+next process phase (the autoload's next `_process`).
+
+A hang is a completed frame lasting at least `hang_threshold_ms` (default 500,
+minimum 250). Duckpanel reports the duration without a stack at most once every
+10 seconds. A freeze that never ends cannot be detected. Frame and hang counts
+skip pauses, time out of focus, the first frame after resume and low-processor
+mode. With a debugger attached, frames at or above the threshold are skipped
+because a breakpoint looks like a hang.
+
+Only requests made through `Duckpanel.request` contribute to network statistics.
+Use your existing `HTTPRequest` node and keep its signal handlers and return code.
+
+```gdscript
+$HTTPRequest.request_completed.connect(_on_request_completed)
+var result := Duckpanel.request($HTTPRequest, url)
+```
+
+The default endpoint name omits credentials, query and fragment and replaces
+ID-like path segments with `*`. Headers and bodies are never recorded. To group
+or exclude requests, pass a `network_name` callable to `init`. It receives
+`(url, method, default_name)`. Return a non-empty string to name the endpoint,
+`default_name` to keep it or `null` to skip the measurement.
+
+`Duckpanel.init` accepts a
 `performance` dictionary with `app_start`, `screen_load`, `hangs`, `frames` and
 `network` switches (all default to `true`). It ignores `web_vitals` and unknown
 switches. The separate `performance_sample_rate` option (0 to 1, default 1)

@@ -6,7 +6,9 @@
 - Set the current screen with `Duckpanel.screen` or let scene changes set it on Godot 4.5+. Use `Duckpanel.route_name` to normalise paths.
 - Error reports include `$screen_name` when set and `$mechanism: "exception"`. Stack frames omit line numbers below 1.
 - `track` refuses reserved names `$error`, `$timing`, `$app_start`, `$screen_load`, `$web_vitals`, `$hang`, `$frame_stats` and `$network_stats`.
-- `init` accepts `performance` and `performance_sample_rate`. This version takes no automatic performance measurements.
+- `init` accepts `performance` and `performance_sample_rate`.
+- Automatically measure app starts, scene loads, frame times and hangs. Set the hang threshold with `hang_threshold_ms`.
+- Measure HTTP calls with `Duckpanel.request` and use `network_name` to group or exclude them.
 
 ## 0.1.0 (2026-12-21)
 

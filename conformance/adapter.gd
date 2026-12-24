@@ -23,6 +23,7 @@ func _initialize() -> void:
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment",
+			"app_start", "screen_load", "hangs", "frames", "network",
 		],
 		"skips": {
 			"C-PLAT-4": "GDScript has no exception objects.",
@@ -57,7 +58,20 @@ func _execute(command: Dictionary) -> void:
 	var options: Dictionary = command.get("options", {})
 	var props: Dictionary = command.get("props", {})
 	match command.cmd:
-		"init": sdk.init(command.key, options.get("endpoint", ""), options)
+		"init":
+			if options.get("network_name") == "test":
+				options.network_name = _network_name
+			sdk.init(command.key, options.get("endpoint", ""), options)
+		"endpoint_name": value = SDK.Wire.endpoint_name(command.url)
+		"perf_start": sdk._client.record_app_start(command.duration_ms, command.kind)
+		"perf_screen": sdk._client.record_screen_load(command.duration_ms)
+		"perf_frames":
+			for ms in command.durations_ms:
+				sdk._client.record_frame(ms)
+		"perf_calls":
+			for entry in command.calls:
+				sdk._measure_call(entry.url, entry.method, entry.duration_ms, entry.get("status", 0))
+		"perf_hang": sdk._client.record_hang(command.duration_ms)
 		"endpoint": value = SDK.resolve_endpoint(command.get("endpoint", ""))
 		"clock":
 			now += command.advance_ms
@@ -97,6 +111,12 @@ func _execute(command: Dictionary) -> void:
 	print(JSON.stringify({"id": command.id, "ok": true, "value": value}))
 	if command.cmd == "close":
 		quit()
+
+
+func _network_name(url: String, _method: String, default_name: String) -> Variant:
+	if "/drop/" in url:
+		return null
+	return "renamed" if "/rename/" in url else default_name
 
 
 func _error(id, message: String) -> void:
