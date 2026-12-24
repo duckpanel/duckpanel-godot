@@ -299,6 +299,9 @@ Duckpanel.init(key, "", {
 })
 ```
 
+The SDK sends the error message exactly as the engine or game gives it, so to scrub it,
+edit `report["$error_message"]` in `before_send` before returning the report.
+
 **What 4.3 and 4.4 lose:** automatic capture (the engine has no `Logger` to hand its errors
 over, and the SDK prints one line at startup saying so), the report's stack (there is no
 `ScriptBacktrace` to read before 4.5, so `capture_error()` sends its message and `$context` and no
@@ -327,6 +330,12 @@ without variables. Console output and engine warnings are included only if you e
 [device logs](addons/duckpanel/README.md#device-logs). A game running
 from the editor reports as `development`, an export as `production`, and the Errors page shows
 `production` by default.
+
+### Symbol files
+
+A Godot game has no symbol files to upload. Script errors already arrive with the file and
+line, and Godot's stock export templates contain no symbols. No Godot report includes a
+build ID to match it to a symbol file. The add-on ships no export plugin for symbols.
 
 ## Web export
 
