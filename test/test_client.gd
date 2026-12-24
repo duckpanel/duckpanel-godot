@@ -637,12 +637,26 @@ func test_locale_tags() -> void:
 	t.assert_eq(c._locale_tag("sr_Latn"), "sr-Latn", "language and script")
 
 
-func test_track_reserves_error_for_capture() -> void:
+func test_track_reserves_error_and_performance_names() -> void:
 	var c := _client()
 	var catcher = _warn_catcher()
 	c.track("$error")
+	for event in ["$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats"]:
+		c.track(event)
+		t.assert_eq(catcher.count("duckpanel: %s is the SDK's own event name, ignored" % event), 1, event)
 	OS.remove_logger(catcher)
-	c.track("kept")
+	t.assert_eq(catcher.warnings.count("duckpanel: $error is reserved for error capture"), 1, "error warning")
+	t.assert_eq(c.pending_events(), 0, "reserved names queue nothing")
+	c.track("valid")
 	c.flush()
-	t.assert_eq(catcher.count("$error"), 1, "warns once about the reserved name")
-	t.assert_eq(_names(c.next_send()), ["kept"], "only the ordinary event goes through")
+	t.assert_eq(_names(c.next_send()), ["valid"], "ordinary events still go through")
+
+
+func test_internal_profile_events_still_queue() -> void:
+	var c := _client()
+	c.identify("player-1")
+	c.set_user_properties({"level": 5})
+	c.set_user_properties_once({"first_level": 1})
+	c.increment_user_property("coins", 5)
+	c.flush()
+	t.assert_eq(_names(c.next_send()), ["$identify", "$set", "$set_once", "$add"], "profile events")

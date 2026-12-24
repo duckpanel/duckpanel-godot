@@ -14,8 +14,11 @@ const SDK_NAME := "godot"
 ## Quiet for this long and the next event starts a new session.
 const SESSION_TIMEOUT_MS := 30 * 60 * 1000
 
-## The event name an error report travels under (§7.1): reserved, like `$identify`.
+## The event name an error report travels under (§7.1).
 const ERROR_EVENT := "$error"
+const RESERVED_EVENTS := [
+	ERROR_EVENT, "$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats",
+]
 
 ## A tick saves at most this often, so a busy session does not write per event.
 const SAVE_INTERVAL_MS := 1000
@@ -82,8 +85,11 @@ func _setting(opts: Dictionary, key: String, fallback: int, low: int, high: int)
 func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void:
 	if _opted_out:
 		return
-	if event == ERROR_EVENT:
-		push_warning("duckpanel: $error is reserved for error capture")
+	if event in RESERVED_EVENTS:
+		if event == ERROR_EVENT:
+			push_warning("duckpanel: $error is reserved for error capture")
+		else:
+			push_warning("duckpanel: %s is the SDK's own event name, ignored" % event)
 		return
 	var now := _now()
 	_touch(now)
