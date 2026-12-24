@@ -257,3 +257,150 @@ func test_answer_only_applies_to_its_batch() -> void:
 	t.assert_eq(a.next_upload(), {}, "its token was ignored")
 	a.answered([second], {"attachments": "invalid"})
 	t.assert_eq(a.held, {}, "malformed answer")
+
+const SDK = preload("res://addons/duckpanel/duckpanel.gd")
+
+
+func _sdk() -> SDK:
+	var sdk := SDK.new()
+	sdk.engine_hooks = false
+	t.root.add_child(sdk)
+	return sdk
+
+
+func test_mask_geometry() -> void:
+	var sdk := _sdk()
+	var size := Vector2i(t.root.get_visible_rect().size) * 2
+	var layer := CanvasLayer.new()
+	sdk.add_child(layer)
+	layer.offset = Vector2(10, 20)
+	layer.scale = Vector2(2, 2)
+	var control := Control.new()
+	layer.add_child(control)
+	control.add_to_group(SDK.MASK_GROUP)
+	control.position = Vector2(12, 5)
+	control.size = Vector2(12, 6)
+	t.assert_eq(sdk._mask_rects(size), [Rect2i(67, 59, 50, 26)], "layer and image scale")
+	control.rotation_degrees = 90
+	t.assert_eq(sdk._mask_rects(size), [Rect2i(43, 59, 26, 50)], "rotated bounds")
+	control.hide()
+	var sprite := Sprite2D.new()
+	sdk.add_child(sprite)
+	sprite.texture = ImageTexture.create_from_image(Image.create(10, 8, false, Image.FORMAT_RGB8))
+	sprite.add_to_group(SDK.MASK_GROUP)
+	t.assert_eq(sdk._mask_rects(size), [Rect2i(0, 0, 11, 9)], "clipped sprite, hidden control")
+	sprite.free()
+	for field in [LineEdit.new(), TextEdit.new()]:
+		sdk.add_child(field)
+		field.position = Vector2(10, 10)
+		field.size = Vector2(48, 48)
+		var expected := Rect2i(Vector2i(19, 19), Vector2i((field.size * 2).ceil()) + Vector2i(2, 2))
+		t.assert_eq(sdk._mask_rects(size), [expected.intersection(Rect2i(Vector2i.ZERO, size))], field.get_class())
+		field.free()
+	sdk.free()
+
+
+func test_unmappable_masks() -> void:
+	var sdk := _sdk()
+	var spatial := Node3D.new()
+	sdk.add_child(spatial)
+	spatial.add_to_group(SDK.MASK_GROUP)
+	t.assert_eq(sdk._mask_rects(Vector2i.ONE), null, "no canvas rect")
+	spatial.free()
+	var viewport := SubViewport.new()
+	sdk.add_child(viewport)
+	var control := Control.new()
+	viewport.add_child(control)
+	control.add_to_group(SDK.MASK_GROUP)
+	t.assert_eq(sdk._mask_rects(Vector2i.ONE), null, "other viewport")
+	sdk.free()
+
+
+func test_capture_markers_and_no_frame() -> void:
+	var sdk := _sdk()
+	sdk.drawn_frames = false
+	t.assert_eq(sdk._screenshot(true), {}, "no frame")
+	var marker := Control.new()
+	marker.add_to_group(SDK.NO_SCREENSHOT_GROUP)
+	t.assert_eq(sdk._no_capture_shown(), false, "outside tree")
+	sdk.add_child(marker)
+	t.assert_true(sdk._no_capture_shown(), "shown")
+	marker.hide()
+	t.assert_eq(sdk._no_capture_shown(), false, "hidden")
+	var plain := Node.new()
+	sdk.add_child(plain)
+	plain.add_to_group(SDK.NO_SCREENSHOT_GROUP)
+	t.assert_true(sdk._no_capture_shown(), "plain node")
+	sdk.free()
+
+
+func test_fill_and_resize() -> void:
+	var image := Image.create(800, 1600, false, Image.FORMAT_RGB8)
+	image.fill(Color.WHITE)
+	SDK._black_out(image, [Rect2i(10, 10, 20, 20)])
+	t.assert_eq(image.get_pixel(29, 29), Color.BLACK, "inside")
+	t.assert_eq(image.get_pixel(30, 30), Color.WHITE, "outside")
+	SDK._limit_size(image)
+	t.assert_eq(image.get_size(), Vector2i(640, 1280), "portrait aspect")
+
+
+func test_windowed_screenshot() -> void:
+	if DisplayServer.get_name() == "headless":
+		print("SKIP windowed screenshot test (headless)")
+		return
+	var sdk := _sdk()
+	var label := Label.new()
+	label.text = "Secret"
+	var texture := TextureRect.new()
+	var solid := Image.create(80, 40, false, Image.FORMAT_RGB8)
+	solid.fill(Color.RED)
+	texture.texture = ImageTexture.create_from_image(solid)
+	var field := LineEdit.new()
+	field.text = "Private"
+	var safe := ColorRect.new()
+	safe.color = Color.GREEN
+	var y := 10
+	for item in [label, texture, field, safe]:
+		sdk.add_child(item)
+		item.position = Vector2(10, y)
+		item.size = Vector2(120, 40)
+		y += 55
+	label.add_to_group(SDK.MASK_GROUP)
+	texture.add_to_group(SDK.MASK_GROUP)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var image := sdk._masked_image(true)
+	t.assert_true(image != null, "frame available")
+	if image != null:
+		var factor: Vector2 = Vector2(image.get_size()) / t.root.get_visible_rect().size
+		for item in [label, texture, field]:
+			var rect := Rect2i(Rect2(item.position * factor, item.size * factor).grow(-2))
+			var black := true
+			for x in range(rect.position.x, rect.end.x):
+				for row in range(rect.position.y, rect.end.y):
+					if image.get_pixel(x, row) != Color.BLACK:
+						black = false
+			t.assert_true(black, item.get_class())
+		var centre := Vector2i(safe.get_rect().get_center() * factor)
+		t.assert_eq(image.get_pixelv(centre), safe.color, "safe colour")
+	var picture := sdk._screenshot(true)
+	t.assert_eq(picture.get("type"), "image/jpeg", "format")
+	if picture.has("encode"):
+		var bytes: PackedByteArray = picture.encode.call(0)
+		var decoded := Image.new()
+		t.assert_eq(decoded.load_jpg_from_buffer(bytes), OK, "JPEG decodes")
+		t.assert_true(maxi(decoded.get_width(), decoded.get_height()) <= 1280, "dimensions")
+		t.assert_true(bytes.size() <= 307200, "byte limit")
+	sdk.free()
+
+
+func test_fractional_mask_edges() -> void:
+	var sdk := _sdk()
+	var control := Control.new()
+	sdk.add_child(control)
+	control.add_to_group(SDK.MASK_GROUP)
+	control.position = Vector2(10.6, 10.6)
+	control.size = Vector2(20.6, 20.6)
+	var size := Vector2i(t.root.get_visible_rect().size)
+	t.assert_eq(sdk._mask_rects(size), [Rect2i(9, 9, 24, 24)], "cover pixel 31 and its padding")
+	sdk.free()

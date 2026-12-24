@@ -6,6 +6,8 @@ extends Node
 ## `init` first; before it, request() still sends but skips measurement.
 
 const DEFAULT_ENDPOINT = "https://ingest.duckpanel.io"
+const NO_SCREENSHOT_GROUP := "duckpanel_no_screenshot"
+const MASK_GROUP := "duckpanel_mask"
 
 ## Relative, so the add-on's own files are found from whatever folder it was unpacked into:
 ## `preload` resolves a relative path against this script's directory.
@@ -61,6 +63,8 @@ var monotonic_ms := Callable()
 ## Disable automatic measurements before entering the tree, for tests and the conformance adapter.
 var engine_hooks := true
 var drawn_frames := DisplayServer.get_name() != "headless"
+## Set before init. After init, replace _attachments.source directly.
+var screenshot_source := _screenshot
 var _cold_pending := false
 var _cold_ms := -1.0
 var _resume_ms := -1.0
@@ -212,6 +216,8 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_attachments = Attachments.new(opts, _now_ms, _client._mono_now)
+	_attachments.source = screenshot_source
+	_attachments.no_capture_shown = _no_capture_shown
 	_client.attach_attachments(_attachments)
 	_errors.attach = _attachments.attach
 	_client.attach_errors(_errors)
@@ -616,3 +622,80 @@ func _warn_before_init(call: String) -> void:
 
 func _now_ms() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0)
+
+
+func _no_capture_shown() -> bool:
+	if not is_inside_tree():
+		return false
+	for node in get_tree().get_nodes_in_group(NO_SCREENSHOT_GROUP):
+		if not node is CanvasItem or node.is_visible_in_tree():
+			return true
+	return false
+
+
+func _mask_rects(image_size: Vector2i) -> Variant:
+	var root := get_tree().root
+	var factor := Vector2(image_size) / root.get_visible_rect().size
+	var nodes := get_tree().get_nodes_in_group(MASK_GROUP)
+	for kind in ["LineEdit", "TextEdit"]:
+		nodes.append_array(root.find_children("*", kind, true, false))
+	var rects: Array[Rect2i] = []
+	for node in nodes:
+		if node is CanvasItem and not node.is_visible_in_tree():
+			continue
+		var local: Variant = null
+		if node is CanvasItem and node.get_viewport() == root:
+			if node is Control:
+				local = Rect2(Vector2.ZERO, node.size)
+			elif node.has_method("get_rect"):
+				local = node.get_rect()
+		if not local is Rect2:
+			push_warning("duckpanel: cannot mask %s, skipping screenshot" % node.get_class())
+			return null
+		var bounds: Rect2 = node.get_global_transform_with_canvas() * local
+		var pixels := Rect2(bounds.position * factor, bounds.size * factor).grow(1)
+		var start := Vector2i(pixels.position.floor())
+		var end := Vector2i(pixels.end.ceil())
+		var clipped := Rect2i(start, end - start).intersection(Rect2i(Vector2i.ZERO, image_size))
+		if clipped.has_area():
+			rects.append(clipped)
+	return rects
+
+
+static func _black_out(image: Image, rects: Array) -> void:
+	for rect in rects:
+		image.fill_rect(rect, Color.BLACK)
+
+
+static func _limit_size(image: Image) -> void:
+	var longest := maxi(image.get_width(), image.get_height())
+	if longest > 1280:
+		var size := Vector2(image.get_size()) * (1280.0 / longest)
+		image.resize(maxi(1, roundi(size.x)), maxi(1, roundi(size.y)), Image.INTERPOLATE_BILINEAR)
+
+
+func _masked_image(mask: bool) -> Image:
+	if not drawn_frames or not is_inside_tree():
+		return null
+	var texture := get_tree().root.get_texture()
+	if texture == null:
+		return null
+	var image := texture.get_image()
+	if image == null or image.is_empty():
+		return null
+	if mask:
+		var rects: Variant = _mask_rects(image.get_size())
+		if rects == null:
+			return null
+		_black_out(image, rects)
+	return image
+
+
+func _screenshot(mask: bool) -> Dictionary:
+	var image := _masked_image(mask)
+	if image == null:
+		return {}
+	_limit_size(image)
+	var encode := func(step: int) -> PackedByteArray:
+		return image.save_jpg_to_buffer(0.75 if step == 0 else 0.4)
+	return {"type": "image/jpeg", "encode": encode}
