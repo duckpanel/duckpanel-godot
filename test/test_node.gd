@@ -380,3 +380,114 @@ func test_invalid_then_prefixed_endpoint() -> void:
 		if not r.requests.is_empty():
 			t.assert_eq(r.requests[0].path, "/prefix/v1/batch?key=" + _key, "prefixed route")
 	_stop(node, r)
+
+
+func test_network_naming() -> void:
+	var r := Responder.new()
+	var rename := func(url, method, name):
+		if url.ends_with("/drop"):
+			return null
+		if name == "example.com/*" and method == "POST":
+			return "items"
+		return 42
+	var node := _node_with(r, {"network_name": rename})
+	node._measure_call(r.endpoint() + "/v1/batch", "post", 1, 200)
+	node._measure_call("https://example.com/drop", "get", 1, 200)
+	for status in [0, 499, 500, 503]:
+		node._measure_call("https://u:p@example.com/123?q=1#f", "post", 1, status)
+	var logger := EndpointWarnings.new()
+	OS.add_logger(logger)
+	node._measure_call("https://example.com/default", "get", 1, 200)
+	OS.remove_logger(logger)
+	t.assert_true(str(logger.messages).contains("network_name"), "invalid callback result warns")
+	var calls: Dictionary = node._client._summaries.calls
+	t.assert_eq(calls.keys(), [["items", "POST"], ["example.com/default", "GET"]], "only named calls")
+	t.assert_eq(calls.get(["items", "POST"], {}).get("$failed"), 3, "no answer and server errors")
+	_stop(node, r)
+
+
+class GameServer extends Responder:
+	func _answer() -> void:
+		_peer.put_data("HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_utf8_buffer())
+		_peer.disconnect_from_host()
+		_peer = null
+
+
+func test_network_request() -> void:
+	var r := GameServer.new()
+	var node := Duckpanel.new()
+	t.root.add_child(node)
+	var now := [10.0]
+	node.monotonic_ms = func(): return now[0]
+	var http := HTTPRequest.new()
+	node.add_child(http)
+	var replies := []
+	http.request_completed.connect(func(result, code, headers, body): replies.append([result, code, headers, body]))
+	var logger := EndpointWarnings.new()
+	OS.add_logger(logger)
+	t.assert_eq(node.request(http, r.endpoint()), OK, "before init")
+	OS.remove_logger(logger)
+	t.assert_true(str(logger.messages).contains("before init"), "warn before init")
+	await _until(r, func(): return replies.size() == 1)
+	_key = "dpk_node_%d" % Time.get_ticks_usec()
+	node.init(_key, r.endpoint() + "/sdk")
+	var url := r.endpoint() + "/items/123?q=1#fragment"
+	t.assert_eq(node.request(http, url, PackedStringArray(["X-Test: yes"]), HTTPClient.METHOD_POST, "data"), OK, "sent")
+	t.assert_eq(node.request(http, r.endpoint()), ERR_BUSY, "busy")
+	now[0] += 20
+	await _until(r, func(): return replies.size() == 2)
+	t.assert_eq(replies.back(), [HTTPRequest.RESULT_SUCCESS, 201, PackedStringArray(["Content-Length: 2", "Connection: close"]), "ok".to_utf8_buffer()], "game response")
+	t.assert_eq(r.requests.back().method, "POST", "method")
+	t.assert_true(r.requests.back().head.contains("x-test: yes"), "custom header")
+	t.assert_eq(r.requests.back().body, "data".to_utf8_buffer(), "request data")
+	var calls: Dictionary = node._client._summaries.calls
+	var pair := ["127.0.0.1:%d/items/*" % r.port, "POST"]
+	t.assert_eq(calls.keys(), [pair], "one redacted endpoint")
+	t.assert_eq(calls.get(pair, {}).get("$buckets"), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "one 20ms call")
+	r.stop()
+	t.assert_eq(node.request(http, url), OK, "start refused connection")
+	await _until(r, func(): return replies.size() == 3)
+	t.assert_eq(calls.get([pair[0], "GET"], {}).get("$failed"), 1, "refused")
+	_stop(node, r)
+
+
+func test_network_disabled_and_freed() -> void:
+	for opts in [{"performance": {"network": false}}, {}]:
+		var r := Responder.new()
+		var node := _node_with(r, opts)
+		if opts.is_empty():
+			var abandoned := Responder.new()
+			var pending := HTTPRequest.new()
+			node.add_child(pending)
+			t.assert_eq(node.request(pending, abandoned.endpoint()), OK, "in flight")
+			pending.free()
+			abandoned.stop()
+			node.opt_out()
+		var http := HTTPRequest.new()
+		node.add_child(http)
+		var replies := []
+		http.request_completed.connect(func(result, _code, _headers, _body): replies.append(result))
+		t.assert_eq(node.request(http, r.endpoint()), OK, "still sent")
+		t.assert_eq(http.request_completed.get_connections().size(), 1, "no measurement handler")
+		t.assert_eq(node._pending_calls, {}, "freed request forgotten")
+		await _until(r, func(): return not replies.is_empty())
+		t.assert_eq(node._client._summaries.calls, {}, "nothing recorded")
+		_stop(node, r)
+
+
+func test_network_cancelled_request() -> void:
+	var r := Responder.new()
+	var game := Responder.new()
+	var stalled := Stalled.new()
+	var node := _node(r)
+	var http := HTTPRequest.new()
+	node.add_child(http)
+	t.assert_eq(node.request(http, stalled.endpoint() + "/cancelled"), OK, "first request")
+	await _until(stalled, func(): return not stalled.held.is_empty())
+	http.cancel_request()
+	stalled.stop()
+	t.assert_eq(node.request(http, game.endpoint() + "/next"), OK, "reuse")
+	await _until(game, func(): return node._pending_calls.is_empty())
+	t.assert_eq(node._client._summaries.calls.keys(), [["127.0.0.1:%d/next" % game.port, "GET"]], "only the second request")
+	game.stop()
+	_stop(node, r)

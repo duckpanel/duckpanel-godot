@@ -26,6 +26,7 @@ const SAVE_INTERVAL_MS := 1000
 
 var _key: String
 var _storage_dir: String
+var network_name := Callable()
 var _clock: Callable
 var _monotonic_ms: Callable
 var _timers := {}
@@ -68,6 +69,8 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 	_key = key
 	_storage_dir = storage_dir.trim_suffix("/")
 	_clock = clock_ms
+	if opts.get("network_name") is Callable:
+		network_name = opts["network_name"]
 	_monotonic_ms = monotonic_ms
 	_flush_at = _setting(opts, "flush_at", 50, 1, 500)
 	_flush_interval_ms = _setting(opts, "flush_interval_ms", 10_000, 1000, 600_000)

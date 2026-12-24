@@ -23,6 +23,28 @@ static var _id_pattern := RegEx.create_from_string(
 )
 
 
+static var _endpoint_pattern := RegEx.create_from_string(
+	r"(?i)\A(https?)://(?:[^/@?#\s\\]*@)?(\[[0-9a-f:.]+\]|[a-z0-9._~-]+)(?::([0-9]{1,5}))?(/[^?#\s\\]*)?(?:[?#].*)?\z"
+)
+
+
+static func endpoint_name(url: String) -> String:
+	var parts := _endpoint_pattern.search(url)
+	if parts == null:
+		return ""
+	var host := parts.get_string(2).to_lower()
+	if host.begins_with("[") and not host.substr(1, host.length() - 2).is_valid_ip_address():
+		return ""
+	var port := parts.get_string(3)
+	if port.to_int() > 65535:
+		return ""
+	var standard := 443 if parts.get_string(1).to_lower() == "https" else 80
+	if not port.is_empty() and port.to_int() != standard:
+		host += ":" + port
+	var path := parts.get_string(4)
+	return host + ("/" if path.is_empty() else route_name(path))
+
+
 static func id_like(segment: String) -> bool:
 	return _id_pattern.search(segment) != null
 

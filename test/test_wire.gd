@@ -133,3 +133,24 @@ func test_id_like() -> void:
 		t.assert_eq(Wire.id_like(segment), true, segment)
 	for segment in ["deadbeefcafe", "report-2024", "level_1", "v1", "٣٣", "１２"]:
 		t.assert_eq(Wire.id_like(segment), false, segment)
+
+
+func test_endpoint_name() -> void:
+	var cases := {
+		"https://api.example.com/users/8841/orders": "api.example.com/users/*/orders",
+		"https://API.Example.com/v1/users": "api.example.com/v1/users",
+		"https://api.example.com:443/a": "api.example.com/a",
+		"http://localhost:8080/items/42?x=1#f": "localhost:8080/items/*",
+		"http://localhost:80/items": "localhost/items",
+		"https://u:p@api.example.com/x": "api.example.com/x",
+		"https://api.example.com/orders/3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f": "api.example.com/orders/*",
+		"https://api.example.com/commits/9fceb02d0ae598e95dc970b74767f19372d61af8": "api.example.com/commits/*",
+		"https://api.example.com/files/deadbeefcafe": "api.example.com/files/deadbeefcafe",
+		"https://api.example.com/tokens/abcDEF123456ghiJKL": "api.example.com/tokens/*",
+		"https://api.example.com/v2/report-2024": "api.example.com/v2/report-2024",
+		"https://api.example.com": "api.example.com/",
+		"https://api.example.com/search?q=1": "api.example.com/search",
+		"not a url": "",
+	}
+	for url in cases:
+		t.assert_eq(Wire.endpoint_name(url), cases[url], url)

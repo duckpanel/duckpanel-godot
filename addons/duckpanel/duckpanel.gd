@@ -3,7 +3,7 @@ extends Node
 ## `HTTPRequest`, the app lifecycle notifications and the browser beacon, and keeps the
 ## decisions in `client.gd`.
 ##
-## `init` first; every other call before it warns and does nothing.
+## `init` first; before it, request() still sends but skips measurement.
 
 const DEFAULT_ENDPOINT = "https://ingest.duckpanel.io"
 
@@ -38,6 +38,9 @@ var _client: Client
 var _errors: Errors
 ## The engine logger while it is registered (`Logger` itself is 4.5+, so it is untyped here).
 var _logger
+var _base := ""
+var _pending_calls := {}
+const METHODS := ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "CONNECT", "PATCH"]
 var _url := ""
 var _http: HTTPRequest
 ## The batch on the wire: one request in flight at a time.
@@ -108,6 +111,7 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	var base = resolve_endpoint(endpoint)
 	if base == null:
 		return
+	_base = base
 	_url = "%s/v1/batch?key=%s" % [base, key.uri_encode()]
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
@@ -122,6 +126,57 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_warn_if_the_export_has_no_call_stacks()
 	# Batches left behind by the last run are due immediately.
 	_send_one()
+
+
+func request(http: HTTPRequest, url: String, custom_headers := PackedStringArray(),
+		method := HTTPClient.METHOD_GET, request_data := "") -> Error:
+	if _client == null:
+		push_warning("duckpanel: request() before init(), sending without measurement")
+	for id in _pending_calls.keys():
+		if not is_instance_id_valid(id):
+			_pending_calls.erase(id)
+	var result := http.request(url, custom_headers, method, request_data)
+	if result != OK:
+		return result
+	# A cancelled request emits no completion. Only replace it after a successful start.
+	var id := http.get_instance_id()
+	if _pending_calls.has(id):
+		var previous: Callable = _pending_calls[id]
+		if http.request_completed.is_connected(previous):
+			http.request_completed.disconnect(previous)
+		_pending_calls.erase(id)
+	if _client != null and _client.measures("network"):
+		var handler := _call_completed.bind(id, _client._mono_now(), url, METHODS[method])
+		_pending_calls[id] = handler
+		http.request_completed.connect(handler, CONNECT_ONE_SHOT)
+	return result
+
+
+func _call_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray,
+		id: int, start: float, url: String, method: String) -> void:
+	# An earlier game handler may already have started the next request.
+	var http := instance_from_id(id) as HTTPRequest
+	if http == null or not _pending_calls.has(id) or not http.request_completed.is_connected(_pending_calls[id]):
+		_pending_calls.erase(id)
+	_measure_call(url, method, _client._mono_now() - start, code if result == HTTPRequest.RESULT_SUCCESS else 0)
+
+
+func _measure_call(url: String, method: String, ms: float, status: int) -> void:
+	if _client == null or not _client.measures("network") or url.begins_with(_base):
+		return
+	var endpoint := Wire.endpoint_name(url)
+	if endpoint.is_empty():
+		return
+	method = method.to_upper()
+	if _client.network_name.is_valid():
+		var name = _client.network_name.call(url, method, endpoint)
+		if name == null:
+			return
+		if name is String and not name.is_empty():
+			endpoint = name
+		else:
+			push_warning("duckpanel: network_name must return a non-empty String or null, using default")
+	_client.record_call(endpoint, method, ms, status)
 
 
 func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void:
