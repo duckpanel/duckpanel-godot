@@ -41,6 +41,7 @@ const SCRIPT_ERROR_TYPE := "ScriptError"
 var capture_errors := true
 var environment := "production"
 var release := ""
+var screen_name := ""
 ## Called with the report; returns it (edited or not), or `null` to drop it (§7.4).
 var before_send: Callable
 ## The clock the limiter and the crumbs read, in milliseconds. The node passes its own.
@@ -275,6 +276,8 @@ func _report_of(source: Dictionary) -> Dictionary:
 		"$repeats": 0,
 		"$environment": environment,
 	}
+	if not screen_name.is_empty():
+		report["$screen_name"] = screen_name
 	if not release.is_empty():
 		report["$release"] = cut(release, MAX_FIELD_BYTES)
 	var context: Dictionary = source["context"]

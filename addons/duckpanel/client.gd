@@ -129,6 +129,19 @@ func attach_errors(errors) -> void:
 	_errors = errors
 
 
+func screen(name: String) -> void:
+	if name.is_empty():
+		push_warning("duckpanel: screen() needs a name, ignored")
+		return
+	if name.length() > 200:
+		push_warning("duckpanel: screen() name cut to 200 characters")
+		name = name.left(200)
+	if _errors != null:
+		_errors.screen_name = name
+		if not _opted_out:
+			_errors.add_crumb("screen", name)
+
+
 func register(props: Dictionary) -> void:
 	if _opted_out:
 		return

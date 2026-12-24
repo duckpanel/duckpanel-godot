@@ -660,3 +660,49 @@ func test_internal_profile_events_still_queue() -> void:
 	c.increment_user_property("coins", 5)
 	c.flush()
 	t.assert_eq(_names(c.next_send()), ["$identify", "$set", "$set_once", "$add"], "profile events")
+
+
+func test_screen_on_reports() -> void:
+	var c := _client()
+	var errors := Errors.new({}, clock.ms)
+	c.attach_errors(errors)
+	errors.note_capture("before")
+	t.assert_true(not errors.drain()[0].has("$screen_name"), "no screen yet")
+	var seen := []
+	errors.before_send = func(report):
+		seen.append(report.get("$screen_name"))
+		return report
+	c.screen("Order 8841")
+	errors.note_capture("after")
+	var report: Dictionary = errors.drain()[0]
+	t.assert_eq(seen, ["Order 8841"], "before_send sees the screen")
+	t.assert_eq(report.get("$screen_name"), "Order 8841", "manual names stay literal")
+	t.assert_eq(report["$trail"], [{"t": clock.now, "kind": "screen", "message": "Order 8841"}], "screen crumb")
+	c.reset()
+	t.assert_eq(errors.screen_name, "Order 8841", "reset keeps the screen")
+	c.opt_out()
+	c.opt_in()
+	t.assert_eq(errors.screen_name, "Order 8841", "consent changes keep the screen")
+	c.opt_out()
+	c.screen("Settings")
+	t.assert_eq(errors.trail(), [], "no crumb while opted out")
+	c.opt_in()
+	t.assert_eq(errors.screen_name, "Settings", "the UI still moved")
+
+
+func test_screen_limits() -> void:
+	var c := _client()
+	var errors := Errors.new({}, clock.ms)
+	c.attach_errors(errors)
+	var catcher = _warn_catcher()
+	c.screen("x".repeat(300))
+	t.assert_eq(errors.screen_name, "x".repeat(200), "long name cut")
+	t.assert_eq(catcher.count("duckpanel: screen"), 1, "long name warns")
+	c.screen("🦆".repeat(200))
+	t.assert_eq(errors.screen_name, "🦆".repeat(200), "counts code points")
+	t.assert_eq(catcher.count("duckpanel: screen"), 1, "exact limit is fine")
+	c.screen("")
+	OS.remove_logger(catcher)
+	t.assert_eq(catcher.count("duckpanel: screen"), 2, "empty name warns")
+	t.assert_eq(errors.screen_name, "🦆".repeat(200), "empty name ignored")
+	t.assert_eq(errors.trail().size(), 2, "empty name adds no crumb")

@@ -110,3 +110,26 @@ func test_ttl_days() -> void:
 			{"days": 1.5}, {"days": "7"}, {"days": NAN}, {"days": INF}, {"months": 1e300},
 			{"years": 1}, {"days": 1, "hours": 2}, {1: 2}, 7, "7d", [], null]:
 		t.assert_eq(Wire.valid_ttl(bad, now), {}, "invalid: %s" % str(bad))
+
+
+func test_route_names() -> void:
+	var routes := {
+		"/orders/8841": "/orders/*",
+		"/orders/8841?tab=items": "/orders/*",
+		"/docs/v1/intro#top": "/docs/v1/intro",
+		"/settings/profile": "/settings/profile",
+		"/u/3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f/edit": "/u/*/edit",
+		"/blog/2024/12/my-post": "/blog/*/*/my-post",
+		"/level_1": "/level_1",
+		"/": "/",
+		"res://levels/level_1.tscn": "res://levels/level_1.tscn",
+	}
+	for path in routes:
+		t.assert_eq(Wire.route_name(path), routes[path], path)
+
+
+func test_id_like() -> void:
+	for segment in ["8841", "3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f", "9fceb02d0ae598e95dc970b74767f19372d61af8", "abcDEF123456ghiJKL"]:
+		t.assert_eq(Wire.id_like(segment), true, segment)
+	for segment in ["deadbeefcafe", "report-2024", "level_1", "v1", "٣٣", "１２"]:
+		t.assert_eq(Wire.id_like(segment), false, segment)

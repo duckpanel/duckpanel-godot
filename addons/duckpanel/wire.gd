@@ -17,6 +17,24 @@ const TTL_WARNING := "duckpanel: ttl must be { months, weeks, days } in whole nu
 const TTL_PARTS := ["months", "weeks", "days"]
 
 
+static var _id_pattern := RegEx.create_from_string(
+	r"\A(?:[0-9]+|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|"
+	+ r"(?=.*[0-9])(?:[0-9A-Fa-f]{12,}|[A-Za-z0-9_-]{16,}))\z"
+)
+
+
+static func id_like(segment: String) -> bool:
+	return _id_pattern.search(segment) != null
+
+
+static func route_name(path: String) -> String:
+	var parts := path.get_slice("?", 0).get_slice("#", 0).split("/")
+	for i in parts.size():
+		if id_like(parts[i]):
+			parts[i] = "*"
+	return "/".join(parts)
+
+
 static func uuid4() -> String:
 	var bytes := Crypto.new().generate_random_bytes(16)
 	bytes[6] = (bytes[6] & 0x0f) | 0x40

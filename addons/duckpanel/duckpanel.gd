@@ -234,11 +234,35 @@ func _on_tick() -> void:
 	_send_one()
 
 
+## Sets the current screen. Names are sent as given, so keep IDs out of them.
+func screen(name: String) -> void:
+	if _client == null:
+		_warn_before_init("screen")
+		return
+	_client.screen(name)
+
+
+## Names a path by removing its query and fragment and replacing ID-like segments with *.
+static func route_name(path: String) -> String:
+	return Wire.route_name(path)
+
+
+func _scene_entered(path: String) -> void:
+	var label := route_name(path)
+	if _client != null and not label.is_empty():
+		_client.screen(label.left(200))
+
+
 func _on_scene_changed() -> void:
 	if _errors == null:
 		return
 	var scene := get_tree().current_scene
-	_errors.add_crumb("screen", scene.scene_file_path if scene != null else "")
+	if scene == null:
+		return
+	if scene.scene_file_path.is_empty():
+		_client.screen(str(scene.name).left(200))
+	else:
+		_scene_entered(scene.scene_file_path)
 
 
 ## Registers the engine logger on 4.5+, and says once what a game on 4.3 / 4.4 loses.

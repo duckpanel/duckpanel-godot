@@ -357,6 +357,7 @@ func test_scene_change_is_a_crumb() -> void:
 	t.assert_eq(screens.size(), 1, "the scene change is one screen crumb")
 	if not screens.is_empty():
 		t.assert_eq(screens[0].get("message"), path, "naming the scene's file")
+		t.assert_eq(reports[0].get("$screen_name"), path, "the report names the scene")
 	_stop(node, r)
 	if t.current_scene != null:
 		var scene: Node = t.current_scene
@@ -919,3 +920,23 @@ func test_reset_and_capture_inside_wire_limits() -> void:
 		t.assert_true(JSON.stringify(report).to_utf8_buffer().size() <= 65536, "report fits")
 		t.assert_true(not report.has("large") and not report.has("small"), "omit all super properties")
 	_stop(node, r)
+
+
+func test_scene_route_and_empty_path() -> void:
+	var node := Duckpanel.new()
+	var now := func(): return 1700000000000
+	node._client = Duckpanel.Client.new("dpk_test", {}, t.fresh_dir(), now)
+	node._errors = Duckpanel.Errors.new({}, now)
+	node._client.attach_errors(node._errors)
+	var catcher = load("res://test/warning_catcher.gd").new()
+	OS.add_logger(catcher)
+	node._scene_entered("/orders/8841?tab=2")
+	node._scene_entered("")
+	OS.remove_logger(catcher)
+	t.assert_eq(catcher.warnings, [], "automatic scenes never warn")
+	node._errors.note_capture("after")
+	var report: Dictionary = node._errors.drain()[0]
+	t.assert_eq(report.get("$screen_name"), "/orders/*", "scene route")
+	t.assert_eq(report["$trail"].size(), 1, "empty path ignored")
+	t.assert_eq(report["$trail"][0].get("message"), "/orders/*", "normalized crumb")
+	node.free()
