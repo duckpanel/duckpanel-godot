@@ -11,8 +11,9 @@ func _ms() -> float:
 	return now
 
 
-func _node(performance := {}) -> Duckpanel:
+func _node(performance := {}, engine_hooks := true) -> Duckpanel:
 	var node := Duckpanel.new()
+	node.engine_hooks = engine_hooks
 	node.monotonic_ms = _ms
 	t.root.add_child(node)
 	t.assert_true(not node.is_processing(), "idle before init")
@@ -135,4 +136,24 @@ func test_frame_memory() -> void:
 	t.assert_eq(OS.get_static_memory_usage(), before, "steady memory")
 	print(elapsed / 100000.0, " µs per frame")
 	t.assert_eq(_buckets(node), [0, 0, 0, 100001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "all recorded")
+	_stop(node)
+
+
+func test_engine_hooks_disabled() -> void:
+	var node := _node({}, false)
+	t.assert_true(not node.is_processing(), "disabled after init")
+	await t.process_frame
+	now += 86400001
+	await t.process_frame
+	t.assert_eq(_buckets(node), [], "clock jump is not a frame")
+	t.assert_eq(node._client._queue.size(), 0, "no automatic events")
+	node.opt_out()
+	node.opt_in()
+	node.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	node.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	t.assert_true(not node.is_processing(), "still disabled after opt-in and resume")
+	await t.process_frame
+	t.assert_eq(node._client._queue.size(), 0, "no automatic resume event")
+	node._client.record_frame(16)
+	t.assert_eq(_buckets(node), [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "manual frame")
 	_stop(node)

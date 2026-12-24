@@ -33,6 +33,7 @@ func _initialize() -> void:
 	# Give the headless game a project version for the app_version fallback.
 	ProjectSettings.set_setting("application/config/version", "1.0.0")
 	sdk.monotonic_ms = func(): return now
+	sdk.engine_hooks = false
 	root.add_child(sdk)
 	OS.add_logger(logger)
 	reader.start(_read_commands)

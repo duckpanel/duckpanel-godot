@@ -54,6 +54,8 @@ var _visibility: JavaScriptObject
 var engine_version := Vector2i.ZERO
 ## For tests, set before init.
 var monotonic_ms := Callable()
+## Disable automatic measurements before entering the tree, for tests and the conformance adapter.
+var engine_hooks := true
 var debugger_active := EngineDebugger.is_active()
 var _last_frame := -2  # Even frame zero must skip the first reading.
 var _last_ms := 0.0
@@ -69,7 +71,7 @@ var debug_build := OS.is_debug_build()
 
 
 func _update_processing() -> void:
-	set_process(not _closed and _client != null and (
+	set_process(engine_hooks and not _closed and _client != null and (
 		_client.measures_frames or _client.measures_hangs or _client.measures("screen_load")))
 	if not is_processing():
 		_last_frame = -2
