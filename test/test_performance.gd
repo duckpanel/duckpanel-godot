@@ -160,3 +160,117 @@ func test_invalid_sample_rates() -> void:
 		OS.remove_logger(catcher)
 		t.assert_eq(catcher.count("duckpanel: performance_sample_rate"), 1, str(rate))
 		t.assert_eq(c.measures("frames"), not (rate is int and rate == -1), str(rate))
+
+
+func test_summary_window() -> void:
+	var c := _client()
+	c.attach_errors(Errors.new({}, clock.ms))
+	c.register({"plan": "pro"})
+	mono = 90000
+	for ms in [3, 4, 5, 16, 17, 18, 700, 701, 2001]:
+		c.record_frame(ms)
+	c.screen("menu")
+	c.record_frame(16.5)
+	mono += 59999
+	c.record_call("/", "get", 10)
+	c.record_call("/", "GET", 11, 404)
+	c.record_call("/", "get", 30001, 500)
+	c.record_call("/", "post", 10, 200)
+	c.tick()
+	t.assert_eq(c.pending_events(), 0, "not due")
+	mono += 1
+	c.tick()
+	t.assert_eq(c._queue.size(), 4, "shared window")
+	var frames = c._queue[0]
+	t.assert_eq(frames.event, "$frame_stats", "frames")
+	t.assert_eq(frames.props["$scene"], "unknown", "no screen")
+	t.assert_eq(frames.props["$buckets"], [2,1,0,2,1,0,0,0,0,0,0,0,1,1,0,1], "frame counts")
+	t.assert_eq(c._queue[1].props["$scene"], "menu", "current screen")
+	t.assert_eq(c._queue[1].props["$buckets"][3], 1, "rounded")
+	var calls = c._queue[2]
+	t.assert_eq(calls.event, "$network_stats", "calls")
+	t.assert_eq(calls.props["$endpoint"], "/", "endpoint")
+	t.assert_eq(calls.props["$method"], "GET", "method")
+	t.assert_eq(calls.props["$failed"], 2, "no answer and server error")
+	t.assert_eq(calls.props["$buckets"], [1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1], "call counts")
+	t.assert_eq(c._queue[3].props["$method"], "POST", "separate method")
+	for event in c._queue:
+		for key in ["plan", "$session_id", "$screen", "$locale"]:
+			t.assert_eq(event.props.has(key), false, key)
+		for count in event.props["$buckets"]:
+			t.assert_eq(typeof(count), TYPE_INT, "integer count")
+
+
+func test_summary_limits() -> void:
+	var c := _client({"flush_at": 100})
+	c.attach_errors(Errors.new({}, clock.ms))
+	for i in 11:
+		c.screen(str(i))
+		c.record_frame(1)
+	for i in 51:
+		c.record_call(str(i), "get", 1)
+	c.record_call("0", "get", 1)
+	c.background()
+	t.assert_eq(c._queue.size(), 62, "bounded groups")
+	for i in 10:
+		t.assert_eq(c._queue[i].props["$scene"], str(i), "first scenes")
+	t.assert_eq(c._queue[10].props["$scene"], "other", "scene overflow")
+	for i in 50:
+		t.assert_eq(c._queue[11 + i].props["$endpoint"], str(i), "first pairs")
+	t.assert_eq(c._queue[11].props["$failed"], 2, "first retained")
+	t.assert_eq(c._queue.back().props["$endpoint"], "other", "pair overflow")
+	t.assert_eq(c._queue.back().props["$method"], "OTHER", "method overflow")
+
+
+func test_summary_consent_and_switches() -> void:
+	for opts in [{"performance": {"frames": false, "network": false}}, {"performance_sample_rate": 0}]:
+		var disabled := _client(opts)
+		disabled.record_frame(1)
+		disabled.record_call("/", "get", 1)
+		disabled.background()
+		t.assert_eq(disabled.pending_events(), 0, "disabled")
+	var c := _client()
+	c.record_frame(1)
+	c.opt_out()
+	c.record_call("/", "get", 1)
+	c.opt_in()
+	c.background()
+	t.assert_eq(c.pending_events(), 0, "consent")
+	c.record_frame(1)
+	c.reset()
+	c.background()
+	t.assert_eq(c.pending_events(), 1, "reset keeps window")
+
+
+func test_summary_invalid_values_and_session() -> void:
+	var c := _client()
+	var w = _warnings()
+	for ms in [-1, NAN, INF]:
+		c.record_frame(ms)
+		c.record_call("/", "get", ms)
+	OS.remove_logger(w)
+	t.assert_eq(w.count("duckpanel: "), 6, "invalid measurements")
+	for active in [false, true]:
+		if active:
+			c.track("play")
+		var session := c._session_id
+		var last := c._last_track_at
+		clock.now += Client.SESSION_TIMEOUT_MS
+		c.record_frame(1)
+		c.background()
+		t.assert_eq(c._session_id, session, "no rotation")
+		t.assert_eq(c._last_track_at, last, "no session activity")
+		t.assert_eq(c._queue.back().props["$buckets"], [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], "only valid frame")
+
+
+func test_summary_lifecycle_batch() -> void:
+	for what in [Node.NOTIFICATION_WM_CLOSE_REQUEST, Node.NOTIFICATION_APPLICATION_PAUSED]:
+		var node := Duckpanel.new()
+		node._client = _client()
+		node._errors = Errors.new({}, clock.ms)
+		node._client.record_frame(1)
+		node._notification(what)
+		t.assert_eq(node._client.outbox_size(), 1, "already flushed")
+		var batch = JSON.parse_string(node._client.beacon_bodies()[0])
+		t.assert_eq(batch.events[0].event, "$frame_stats", "in lifecycle batch")
+		node.free()

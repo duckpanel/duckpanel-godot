@@ -389,6 +389,7 @@ func _land_everything() -> void:
 		return
 	# An error that happened a moment ago is part of what a closing app has to land.
 	_drain_errors()
+	_client.background()
 	_client.flush()
 	_client.save_now()
 	_send_one()

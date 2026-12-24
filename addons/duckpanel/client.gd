@@ -5,6 +5,7 @@ extends RefCounted
 ## `send_result`. The state is written to one JSON file per key in that directory.
 
 ## Relative, so the add-on's own files are found from whatever folder it was unpacked into.
+const Summaries = preload("summaries.gd")
 const Wire = preload("wire.gd")
 const Errors = preload("errors.gd")
 const Version = preload("version.gd")
@@ -48,6 +49,7 @@ var _queue: Array = []
 var _outbox: Array = []
 var _dropped := 0
 var _performance := {}
+var _summaries := Summaries.new()
 var _sample_rate := 1.0
 var _sample := -1.0
 var _opt_out_by_default := false
@@ -160,6 +162,26 @@ func attach_errors(errors) -> void:
 
 func _mono_now() -> float:
 	return _monotonic_ms.call() if _monotonic_ms.is_valid() else Time.get_ticks_usec() / 1000.0
+
+
+## For the add-on's own measuring.
+func record_frame(ms: float) -> void:
+	if measures("frames"):
+		var scene: String = _errors.screen_name if _errors != null else ""
+		_summaries.record_frame(scene if not scene.is_empty() else "unknown", ms, _mono_now())
+
+
+func record_call(endpoint: String, method: String, ms: float, status: int = 0) -> void:
+	if measures("network"):
+		_summaries.record_call(endpoint, method, ms, status, _mono_now())
+
+
+func background() -> void:
+	for fields in _summaries.frames.values():
+		_queue_performance("$frame_stats", fields, {}, true)
+	for fields in _summaries.calls.values():
+		_queue_performance("$network_stats", fields, {}, true)
+	_summaries = Summaries.new()
 
 
 func time(name: String) -> void:
@@ -282,6 +304,7 @@ func distinct_id() -> String:
 ## written now, so nothing unsent survives the opt-out on disk. A request already on the
 ## wire cannot be recalled; its batch is gone, so its answer finds nothing to retry.
 func opt_out() -> void:
+	_summaries = Summaries.new()
 	_timers.clear()
 	_opt_choice = "out"
 	_opted_out = true
@@ -341,6 +364,8 @@ func flush() -> void:
 
 ## Builds a batch once `flush_interval_ms` has passed since the last one.
 func tick() -> void:
+	if _summaries.started >= 0 and _mono_now() - _summaries.started >= 60000:
+		background()
 	if _queue.is_empty():
 		return
 	if _now() - _last_build_at >= _flush_interval_ms:

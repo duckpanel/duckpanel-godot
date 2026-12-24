@@ -59,6 +59,7 @@ process.stdin
       "plugin.gd",
       "duckpanel.gd",
       "client.gd",
+      "summaries.gd",
       "errors.gd",
       "wire.gd",
       "version.gd",
