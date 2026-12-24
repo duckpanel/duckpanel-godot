@@ -56,6 +56,12 @@ var engine_version := Vector2i.ZERO
 var monotonic_ms := Callable()
 ## Disable automatic measurements before entering the tree, for tests and the conformance adapter.
 var engine_hooks := true
+var drawn_frames := DisplayServer.get_name() != "headless"
+var _cold_pending := false
+var _cold_ms := -1.0
+var _resume_ms := -1.0
+var _screen_ms := -1.0
+var _frame_end_ms := -1.0
 var debugger_active := EngineDebugger.is_active()
 var _last_frame := -2  # Even frame zero must skip the first reading.
 var _last_ms := 0.0
@@ -71,14 +77,64 @@ var debug_build := OS.is_debug_build()
 
 
 func _update_processing() -> void:
-	set_process(engine_hooks and not _closed and _client != null and (
-		_client.measures_frames or _client.measures_hangs or _client.measures("screen_load")))
+	var enabled := engine_hooks and not _closed and _client != null and not _client.is_opted_out()
+	var screens := enabled and _client.measures("screen_load")
+	if not engine_hooks or _closed or (_client != null and not _client.measures("app_start")):
+		_cold_pending = false
+		_resume_ms = -1
+	if not screens:
+		_screen_ms = -1
+		_frame_end_ms = -1
+	set_process(enabled and (_client.measures_frames or _client.measures_hangs or screens))
 	if not is_processing():
 		_last_frame = -2
+	var start := _cold_pending or _resume_ms >= 0
+	var draw := drawn_frames and (screens or start)
+	if draw != RenderingServer.frame_post_draw.is_connected(_on_frame_post_draw):
+		if draw:
+			RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
+		else:
+			RenderingServer.frame_post_draw.disconnect(_on_frame_post_draw)
+	# A start alone needs only one frame, even before init.
+	if is_inside_tree():
+		var once := not drawn_frames and start and not is_processing()
+		if once != get_tree().process_frame.is_connected(_on_frame_post_draw):
+			if once:
+				get_tree().process_frame.connect(_on_frame_post_draw, CONNECT_ONE_SHOT)
+			else:
+				get_tree().process_frame.disconnect(_on_frame_post_draw)
+
+
+func _on_frame_post_draw() -> void:
+	if _client != null:
+		_frame_end(_client._mono_now())
+	else:
+		_frame_end(monotonic_ms.call() if monotonic_ms.is_valid() else Time.get_ticks_usec() / 1000.0)
+
+
+func _frame_end(now: float) -> void:
+	if _cold_pending or _resume_ms >= 0:
+		if _cold_pending:
+			_cold_pending = false
+			if _client == null:
+				_cold_ms = now
+			else:
+				_client.record_app_start(now, "cold")
+		if _resume_ms >= 0:
+			_client.record_app_start(now - _resume_ms, "warm")
+			_resume_ms = -1
+		_update_processing()
+	if not _inactive:
+		_frame_end_ms = now
+		if _screen_ms >= 0:
+			_client.record_screen_load(now - _screen_ms)
+			_screen_ms = -1
 
 
 func _process(_delta: float) -> void:
 	var now := _client._mono_now()
+	if not drawn_frames:
+		_frame_end(now)
 	var frame := Engine.get_process_frames()
 	var consecutive := frame == _last_frame + 1
 	var ms := now - _last_ms
@@ -97,6 +153,7 @@ func _process(_delta: float) -> void:
 
 func _ready() -> void:
 	process_priority = -2147483648
+	_cold_pending = engine_hooks
 	_update_processing()
 	var timer := Timer.new()
 	timer.wait_time = TICK_MS / 1000.0
@@ -150,6 +207,9 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_client.attach_errors(_errors)
+	if _cold_ms >= 0:
+		_client.record_app_start(_cold_ms, "cold")
+		_cold_ms = -1
 	_update_processing()
 	_http = HTTPRequest.new()
 	_http.timeout = REQUEST_TIMEOUT_S
@@ -371,6 +431,8 @@ func _on_scene_changed() -> void:
 		_client.screen(str(scene.name).left(200))
 	else:
 		_scene_entered(scene.scene_file_path)
+	if engine_hooks and not _closed and not _inactive and _client.measures("screen_load"):
+		_screen_ms = _frame_end_ms
 
 
 ## Registers the engine logger on 4.5+, and says once what a game on 4.3 / 4.4 loses.
@@ -456,12 +518,17 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
 			_inactive = true
+			_screen_ms = -1
+			_frame_end_ms = -1
 			if what == NOTIFICATION_WM_CLOSE_REQUEST:
 				_closed = true
 				_update_processing()
 			_land_everything()
 		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
 			_inactive = false
+			if (what == NOTIFICATION_APPLICATION_RESUMED and engine_hooks and not _closed
+					and _client != null and _client.measures("app_start")):
+				_resume_ms = _client._mono_now()
 			_last_frame = -2
 			_update_processing()
 
