@@ -24,7 +24,7 @@ func _initialize() -> void:
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment",
-			"app_start", "screen_load", "hangs", "frames", "network", "screenshot",
+			"app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
 		],
 		"skips": {
 			"C-PLAT-4": "GDScript has no exception objects.",
@@ -63,9 +63,20 @@ func _execute(command: Dictionary) -> void:
 			if options.get("network_name") == "test":
 				options.network_name = _network_name
 			if options.get("before_attachment") == "test":
-				options.before_attachment = func(info): return info.kind != "screenshot"
+				options.before_attachment = func(info):
+					if info.kind == "screenshot":
+						return false
+					info.lines = [JSON.stringify({
+						"kind": info.kind, "screen_name": info.screen_name,
+						"error_type": info.error_type, "handled": info.handled,
+						"fatal": info.fatal, "count": info.lines.size(),
+					})]
+					return true
 			sdk.init(command.key, options.get("endpoint", ""), options)
 		"attachment_source":
+			if command.has("log"):
+				var lines: Array = command.log
+				sdk._attachments.log_source = func(): return lines.duplicate()
 			var shot = command.get("screenshot")
 			sdk._attachments.source = func(mask: bool) -> Dictionary:
 				if shot == null or (mask and command.get("masking") == "unavailable"):

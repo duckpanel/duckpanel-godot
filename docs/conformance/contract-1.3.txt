@@ -74,4 +74,4 @@ PASS C-ATT-3
 PASS C-ATT-5
 PASS C-ATT-7
 PASS C-ATT-6
-SKIP C-ATT-4 missing capability logs
+PASS C-ATT-4

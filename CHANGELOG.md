@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Set `attach_logs: true` to attach up to 500 recent lines of game and engine output to error reports (Godot 4.5+).
 - Opt in to error screenshots with `attach_screenshot`. Text fields are masked by default.
 - Fix network statistics dropping unrelated URLs that share a prefix with the Duckpanel endpoint.
 - Measure custom operations with `Duckpanel.time` and `Duckpanel.time_end`.

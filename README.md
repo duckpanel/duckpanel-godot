@@ -243,8 +243,9 @@ func track(event_name: String, props: Dictionary = {}) -> void:
   player. When consent is withdrawn, `Duckpanel.opt_out()`; when it is given again,
   `opt_in()`.
 - **The SDK's `push_warning`s are for the player's log, not for telemetry.** A refused
-  event, a missing saved state: none of them go to duckpanel. Do not forward them into
-  your error-reporting event, or the game reports its own warnings forever.
+  event, a missing saved state: none of them becomes an event (with `attach_logs` they appear
+  in the device log, like any other engine warning). Do not forward them into your
+  error-reporting event, or the game reports its own warnings forever.
 
 ## What is automatic
 
@@ -286,7 +287,7 @@ context nested deeper than about 31 containers arrives as `null` past that depth
 an index past the end — each one becomes an unhandled report with `$error_type: ScriptError`,
 the engine's message, and the file and line that failed, without a line of code from you. It is
 `capture_errors` in `init` (on by default); turn it off and only what the game reports arrives.
-Engine **warnings** are never reported, and the SDK's own failures are not reported either.
+Engine warnings and SDK failures do not create error reports.
 
 `before_send` is the last look at every report, uncaught ones included — return it, edit it, or
 `null` to drop it:
@@ -320,9 +321,10 @@ The SDK prints one line at startup when a **release** export starts with it off,
 from the log rather than from a stack with no frames. The editor and a debug export are debug
 builds: they keep their stacks whatever the setting says, so they never print it.
 
-**What is never sent:** the game's **variables**. A backtrace can read local, member and global
+**Backtraces omit game variables.** A backtrace can read local, member and global
 values; the SDK reads a frame's function, file and line only, and asks the engine for a backtrace
-without variables. No console output, no `print` lines, and no engine warnings. A game running
+without variables. Console output and engine warnings are included only if you enable
+[device logs](addons/duckpanel/README.md#device-logs). A game running
 from the editor reports as `development`, an export as `production`, and the Errors page shows
 `production` by default.
 

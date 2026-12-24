@@ -109,15 +109,42 @@ rectangle or a field inside a `SubViewport`, Duckpanel skips the screenshot.
 **Setting `mask: false` disables all masking and exposes text fields.**
 
 An optional `before_attachment(info) -> bool` callback must return exactly
-`true` to keep the screenshot. After `before_send`, it receives a dictionary
-with `kind` (`"screenshot"`), `screen_name` (or `null`), `error_type`, `handled`
+`true` to keep the attachment. After `before_send`, it receives a dictionary
+with `kind` (`"screenshot"` or `"log"`), `screen_name` (or `null`), `error_type`, `handled`
 and `fatal`. A `before_attachment` that is set but is not a Callable drops
 every attachment.
 
 JPEGs are limited to 1,280 pixels on the longest side and 300 KiB each.
-Duckpanel holds up to 10 screenshots (5 MiB total) in memory only, for up to
+Duckpanel holds up to 10 attachments (5 MiB total) in memory only, for up to
 24 hours and 5 upload attempts. Restarting loses them. `opt_out` and `reset`
-delete them. Device logs are not supported yet.
+delete them.
+
+## Device logs
+
+Device logs are off by default. Set `attach_logs: true` in `init` and enable
+device logs in your project's server settings. Duckpanel uploads a log only
+when the server asks for it. Logs need Godot 4.5 or newer. On 4.3 and 4.4
+the SDK warns once and records no logs.
+
+The log includes the game's own text from `print`, `print_rich` and `printerr`,
+plus the engine's errors and warnings. **The SDK sends the text of these lines unredacted**
+(it only removes colour codes and applies the limits below).
+If your game prints personal data or secrets, it sends them too. The SDK
+does no scrubbing. The server scrubs what looks like a secret on upload.
+
+Only output after `init` counts. Duckpanel keeps the last 500 lines, up to
+2 KiB per line and 256 KiB in all before gzip compression. It records nothing
+while opted out. Logs and screenshots share the same memory limit of 10
+attachments and 5 MiB total. `opt_out` and `reset` clear both the recorded
+lines and all held attachments.
+
+As with screenshots, only unhandled or fatal errors qualify by default.
+Set `attach_on: "all"` to include handled errors. The 2-second limit,
+per-screen rules and masking do not apply to logs.
+
+For a log, `before_attachment` receives `kind: "log"` and a `lines` array
+along with the report details above. You can edit or replace `info.lines`.
+Return exactly `true` to keep the log.
 
 ## Performance
 
