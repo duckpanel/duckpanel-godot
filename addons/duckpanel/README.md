@@ -76,6 +76,48 @@ scene file path or, for an unsaved scene, the root node name. For your own
 menus, `Duckpanel.route_name("/players/123?tab=stats")` returns `"/players/*"`.
 It strips the query and fragment and replaces ID-like path segments with `*`.
 
+## Screenshots
+
+Screenshots are off by default. Set `attach_screenshot: true` to capture them
+and enable screenshots in your project's server settings. Duckpanel uploads
+a screenshot only if the server asks for it in its response to the report.
+
+```gdscript
+Duckpanel.init(key, "", {
+    "attach_screenshot": true,
+    "no_screenshot_on": ["Login", "Checkout*"],
+})
+```
+
+By default only unhandled or fatal errors qualify. Set `attach_on: "all"` to include
+handled errors. Duckpanel captures the last drawn frame on the next SDK tick
+after an engine error (up to 250 ms later), so the frame may have changed.
+For `capture_error` it captures immediately. Capture attempts are limited to
+one every 2 seconds and disabled in headless games and on dedicated servers.
+
+To block screenshots on one screen, add any node to `duckpanel_no_screenshot`
+in **Node → Groups** or call `add_to_group(Duckpanel.NO_SCREENSHOT_GROUP)`.
+This blocks capture while the node is shown (for non-CanvasItem nodes, while
+in the tree). Alternatively, `no_screenshot_on` matches whole screen names,
+case-sensitive, with `*` matching zero or more characters. With a nonempty
+list, no screenshot is taken while no screen is known. An invalid list disables all capture.
+
+Duckpanel blacks out every `LineEdit` and `TextEdit` and nodes in
+`duckpanel_mask` (`Duckpanel.MASK_GROUP`). **Nothing else is hidden.**
+If a region cannot be mapped, for example a marked `Node3D` without a
+rectangle or a field inside a `SubViewport`, Duckpanel skips the screenshot.
+**Setting `mask: false` disables all masking and exposes text fields.**
+
+An optional `before_attachment(info) -> bool` callback must return exactly
+`true` to keep the screenshot. After `before_send`, it receives a dictionary
+with `kind` (`"screenshot"`), `screen_name` (or `null`), `error_type`, `handled`
+and `fatal`.
+
+JPEGs are limited to 1,280 pixels on the longest side and 300 KiB each.
+Duckpanel holds up to 10 screenshots (5 MiB total) in memory only, for up to
+24 hours and 5 upload attempts. Restarting loses them. `opt_out` and `reset`
+delete them. Device logs are not supported yet.
+
 ## Performance
 
 Duckpanel automatically measures cold starts from engine startup to the first

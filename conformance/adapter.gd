@@ -3,6 +3,7 @@ extends SceneTree
 const SDK = preload("res://addons/duckpanel/duckpanel.gd")
 const Version = preload("res://addons/duckpanel/version.gd")
 
+var no_capture: Control
 var now := 0.0
 var sdk := SDK.new()
 var reader := Thread.new()
@@ -23,7 +24,7 @@ func _initialize() -> void:
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment",
-			"app_start", "screen_load", "hangs", "frames", "network",
+			"app_start", "screen_load", "hangs", "frames", "network", "screenshot",
 		],
 		"skips": {
 			"C-PLAT-4": "GDScript has no exception objects.",
@@ -61,7 +62,27 @@ func _execute(command: Dictionary) -> void:
 		"init":
 			if options.get("network_name") == "test":
 				options.network_name = _network_name
+			if options.get("before_attachment") == "test":
+				options.before_attachment = func(info): return info.kind != "screenshot"
 			sdk.init(command.key, options.get("endpoint", ""), options)
+		"attachment_source":
+			var shot = command.get("screenshot")
+			sdk._attachments.source = func(mask: bool) -> Dictionary:
+				if shot == null or (mask and command.get("masking") == "unavailable"):
+					return {}
+				var encode := func(step: int) -> PackedByteArray:
+					var data := PackedByteArray()
+					data.resize(int(shot.bytes if step == 0 else shot.get("reencoded_bytes", shot.bytes)))
+					data.fill(0)
+					return data
+				return {"type": "image/" + shot.format, "encode": encode}
+		"mark_no_capture":
+			if command.on and not is_instance_valid(no_capture):
+				no_capture = Control.new()
+				no_capture.add_to_group(SDK.NO_SCREENSHOT_GROUP)
+				root.add_child(no_capture)
+			elif not command.on and is_instance_valid(no_capture):
+				no_capture.free()
 		"endpoint_name": value = SDK.Wire.endpoint_name(command.url)
 		"perf_start": sdk._client.record_app_start(command.duration_ms, command.kind)
 		"perf_screen": sdk._client.record_screen_load(command.duration_ms)

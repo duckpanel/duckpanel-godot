@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Opt in to error screenshots with `attach_screenshot`. Text fields are masked by default.
+- Fix network statistics dropping unrelated URLs that share a prefix with the Duckpanel endpoint.
 - Measure custom operations with `Duckpanel.time` and `Duckpanel.time_end`.
 - Set the current screen with `Duckpanel.screen` or let scene changes set it on Godot 4.5+. Use `Duckpanel.route_name` to normalise paths.
 - Error reports include `$screen_name` when set and `$mechanism: "exception"`. Stack frames omit line numbers below 1.
