@@ -192,6 +192,11 @@ func test_close_request_persists() -> void:
 		for entry in state["outbox"]:
 			held += int(entry["count"])
 		t.assert_eq(held, 1, "with the event it held")
+	node._drain_errors()
+	t.assert_eq(node._client.pending_events(), 1, "closing adds no error")
+	node.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	node._drain_errors()
+	t.assert_eq(node._client.pending_events(), 1, "pausing adds no error")
 	_stop(node, r)
 
 

@@ -169,12 +169,14 @@ func drain() -> Array:
 ## One wire frame: `res://addons/` is the SDK's own code, every other `res://` file is the
 ## game's. An engine file is neither.
 func frame(function: String, file: String, line: int) -> Dictionary:
-	return {
+	var result := {
 		"function": cut(function, MAX_FIELD_BYTES),
 		"file": cut(file, MAX_FIELD_BYTES),
-		"line": line,
 		"in_app": in_app(file),
 	}
+	if line >= 1:
+		result["line"] = line
+	return result
 
 
 static func in_app(file: String) -> bool:
@@ -268,6 +270,7 @@ func _report_of(source: Dictionary) -> Dictionary:
 		"$frames": source["frames"],
 		"$trail": trail(),
 		"$handled": bool(source["handled"]),
+		"$mechanism": "exception",
 		"$fatal": false,
 		"$repeats": 0,
 		"$environment": environment,

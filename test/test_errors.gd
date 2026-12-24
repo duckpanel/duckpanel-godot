@@ -79,6 +79,26 @@ func _environment() -> String:
 	return "development" if OS.has_feature("editor") else "production"
 
 
+func test_error_mechanism_and_unknown_lines() -> void:
+	var seen := []
+	var hook := func(report: Dictionary) -> Dictionary:
+		seen.append(report.get("$mechanism"))
+		return report
+	var errors := preload("res://addons/duckpanel/errors.gd").new({"before_send": hook}, func(): return 0)
+	var expected := {"function": "f", "file": "res://a.gd", "in_app": true}
+	for line in [0, -1]:
+		t.assert_eq(errors.frame("f", "res://a.gd", line), expected, "omit an unknown line")
+	errors.note_capture("handled")
+	errors.note_engine_error("f", "res://a.gd", 0, "failed", "", [])
+	var reports := errors.drain()
+	t.assert_eq(seen, ["exception", "exception"], "before_send sees both mechanisms")
+	t.assert_eq(reports.size(), 2, "both reports survive the hook")
+	for report in reports:
+		t.assert_eq(report.get("$mechanism"), "exception", "report carries its mechanism")
+	if reports.size() == 2:
+		t.assert_eq(reports[1].get("$frames"), [expected], "fallback frame omits an unknown line")
+
+
 func test_capture_error_sends_handled_report_with_res_frames() -> void:
 	# The release is the project's own version setting, read when the SDK starts (§7.2).
 	var had := ProjectSettings.has_setting("application/config/version")
@@ -91,7 +111,8 @@ func test_capture_error_sends_handled_report_with_res_frames() -> void:
 	# The game keeps the dictionary it handed over and may edit it afterwards: the report has to
 	# keep what it was captured with, which is why the capture copies instead of aliasing.
 	var context := {"where": "test"}
-	var line: int = int(get_stack()[0]["line"]) + 1
+	var source := FileAccess.get_file_as_string("res://test/test_errors.gd")
+	var line := source.split("\n").find('\tnode.capture_error("boom", context)') + 1
 	node.capture_error("boom", context)
 	context["where"] = "changed"
 	await _until(r, func() -> bool: return r.requests.size() >= 1)
@@ -121,6 +142,7 @@ func test_capture_error_sends_handled_report_with_res_frames() -> void:
 		t.assert_eq(top.get("line"), line, "on the line capture_error was called from")
 		t.assert_eq(top.get("in_app"), true, "a game file is in-app")
 		for frame in frames:
+			t.assert_true(not frame.has("column"), "GDScript frames have no column")
 			t.assert_true(not str(frame.get("file", "")).begins_with("res://addons/"), "no SDK frame stays at the top")
 
 	var trail: Array = report.get("$trail", [])
