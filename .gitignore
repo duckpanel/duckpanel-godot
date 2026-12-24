@@ -2,3 +2,5 @@
 .cache/
 PREFERENCES.md
 progress.md
+# Godot writes this when the gate imports the project; the listing icon is not a game asset.
+/icon.png.import
