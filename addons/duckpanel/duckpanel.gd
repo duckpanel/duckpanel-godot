@@ -49,6 +49,8 @@ var _visibility: JavaScriptObject
 ## the engine: 4.3 / 4.4 cannot run on the machine the suite is proven on, so their path is
 ## reached through this seam.
 var engine_version := Vector2i.ZERO
+## For tests, set before init.
+var monotonic_ms := Callable()
 ## Whether this process is an editor's. Only a release export needs `CALL_STACKS_SETTING`, and
 ## the suite runs from the editor, so the export side is reached through this seam too.
 var in_editor := OS.has_feature("editor")
@@ -107,7 +109,7 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	if base == null:
 		return
 	_url = "%s/v1/batch?key=%s" % [base, key.uri_encode()]
-	_client = Client.new(key, opts, STORAGE_DIR, _now_ms)
+	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_client.attach_errors(_errors)
 	_http = HTTPRequest.new()
@@ -127,6 +129,20 @@ func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void
 		_warn_before_init("track")
 		return
 	_client.track(event, props, opts)
+
+
+func time(name: String) -> void:
+	if _client == null:
+		_warn_before_init("time")
+		return
+	_client.time(name)
+
+
+func time_end(name: String, props: Dictionary = {}) -> void:
+	if _client == null:
+		_warn_before_init("time_end")
+		return
+	_client.time_end(name, props)
 
 
 func register(props: Dictionary) -> void:

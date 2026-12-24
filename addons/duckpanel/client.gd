@@ -26,6 +26,8 @@ const SAVE_INTERVAL_MS := 1000
 var _key: String
 var _storage_dir: String
 var _clock: Callable
+var _monotonic_ms: Callable
+var _timers := {}
 var _flush_at: int
 var _flush_interval_ms: int
 var _max_queued_events: int
@@ -57,10 +59,11 @@ var _dirty := false
 var _last_save_at := 0
 
 
-func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callable) -> void:
+func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callable, monotonic_ms: Callable = Callable()) -> void:
 	_key = key
 	_storage_dir = storage_dir.trim_suffix("/")
 	_clock = clock_ms
+	_monotonic_ms = monotonic_ms
 	_flush_at = _setting(opts, "flush_at", 50, 1, 500)
 	_flush_interval_ms = _setting(opts, "flush_interval_ms", 10_000, 1000, 600_000)
 	_max_queued_events = _setting(opts, "max_queued_events", 10_000, 100, 100_000)
@@ -127,6 +130,62 @@ func send_error(props: Dictionary) -> void:
 ## The error capture this client's events feed as crumbs, and whose reports it sends.
 func attach_errors(errors) -> void:
 	_errors = errors
+
+
+func _mono_now() -> float:
+	return _monotonic_ms.call() if _monotonic_ms.is_valid() else Time.get_ticks_usec() / 1000.0
+
+
+func time(name: String) -> void:
+	if _opted_out:
+		return
+	if name.is_empty() or name.length() > Wire.MAX_NAME_CHARS:
+		push_warning("duckpanel: timer name must be 1 to %d characters" % Wire.MAX_NAME_CHARS)
+		return
+	if _timers.has(name):
+		push_warning("duckpanel: timer '%s' already running, restarted" % name)
+	elif _timers.size() >= 100:
+		push_warning("duckpanel: 100 timers already running, ignored")
+		return
+	_timers[name] = _mono_now()
+
+
+func time_end(name: String, props: Dictionary = {}) -> void:
+	if _opted_out:
+		return
+	if not _timers.has(name):
+		push_warning("duckpanel: timer '%s' not running" % name)
+		return
+	var duration := int(round(_mono_now() - _timers[name]))
+	_timers.erase(name)
+	if duration > 86_400_000:
+		push_warning("duckpanel: timing over 24 hours, ignored")
+		return
+	_queue_performance("$timing", {"$name": name, "$duration_ms": duration}, props)
+
+
+func _queue_performance(event: String, fields: Dictionary, caller: Dictionary = {}, summary := false) -> void:
+	if _opted_out:
+		return
+	var now := _now()
+	var props := {}
+	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
+		if _auto_props.has(key):
+			props[key] = _auto_props[key]
+	if not summary:
+		_touch(now)
+		props["$session_id"] = _session_id
+	for key in caller:
+		if str(key).begins_with("$"):
+			push_warning("duckpanel: timing properties cannot start with $, ignored")
+			return
+	props.merge(caller, true)
+	props.merge(fields, true)
+	var reason := Wire.invalid_reason(event, props)
+	if not reason.is_empty():
+		push_warning("duckpanel: refused the event '%s': %s" % [event, reason])
+		return
+	_enqueue(event, now, props.duplicate(true), _ttl_for(event, now, {}))
 
 
 func screen(name: String) -> void:
@@ -197,6 +256,7 @@ func distinct_id() -> String:
 ## written now, so nothing unsent survives the opt-out on disk. A request already on the
 ## wire cannot be recalled; its batch is gone, so its answer finds nothing to retry.
 func opt_out() -> void:
+	_timers.clear()
 	_opt_choice = "out"
 	_opted_out = true
 	if _errors != null:
