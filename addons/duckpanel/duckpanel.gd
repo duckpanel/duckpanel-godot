@@ -54,6 +54,11 @@ var _visibility: JavaScriptObject
 var engine_version := Vector2i.ZERO
 ## For tests, set before init.
 var monotonic_ms := Callable()
+var debugger_active := EngineDebugger.is_active()
+var _last_frame := -2  # Even frame zero must skip the first reading.
+var _last_ms := 0.0
+var _inactive := false
+var _closed := false
 ## Whether this process is an editor's. Only a release export needs `CALL_STACKS_SETTING`, and
 ## the suite runs from the editor, so the export side is reached through this seam too.
 var in_editor := OS.has_feature("editor")
@@ -63,7 +68,34 @@ var in_editor := OS.has_feature("editor")
 var debug_build := OS.is_debug_build()
 
 
+func _update_processing() -> void:
+	set_process(not _closed and _client != null and (
+		_client.measures_frames or _client.measures_hangs or _client.measures("screen_load")))
+	if not is_processing():
+		_last_frame = -2
+
+
+func _process(_delta: float) -> void:
+	var now := _client._mono_now()
+	var frame := Engine.get_process_frames()
+	var consecutive := frame == _last_frame + 1
+	var ms := now - _last_ms
+	_last_frame = frame
+	_last_ms = now
+	if not consecutive or _inactive or OS.low_processor_usage_mode:
+		return
+	var slow := ms >= _client.hang_threshold_ms
+	if slow and debugger_active:
+		return
+	if _client.measures_frames:
+		_client.record_frame(ms, now)
+	if slow and _client.measures_hangs:
+		_client.record_hang(ms)
+
+
 func _ready() -> void:
+	process_priority = -2147483648
+	_update_processing()
 	var timer := Timer.new()
 	timer.wait_time = TICK_MS / 1000.0
 	timer.timeout.connect(_on_tick)
@@ -116,6 +148,7 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
 	_client.attach_errors(_errors)
+	_update_processing()
 	_http = HTTPRequest.new()
 	_http.timeout = REQUEST_TIMEOUT_S
 	_http.request_completed.connect(_on_request_completed)
@@ -251,6 +284,7 @@ func opt_out() -> void:
 		_warn_before_init("opt_out")
 		return
 	_client.opt_out()
+	_update_processing()
 
 
 ## Consent given again. A request already on the wire finishes and is ignored.
@@ -259,6 +293,7 @@ func opt_in() -> void:
 		_warn_before_init("opt_in")
 		return
 	_client.opt_in()
+	_update_processing()
 
 
 func is_opted_out() -> bool:
@@ -418,7 +453,15 @@ func _notification(what: int) -> void:
 	# without a further warning: one last batch, then the queue goes to disk.
 	match what:
 		NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_inactive = true
+			if what == NOTIFICATION_WM_CLOSE_REQUEST:
+				_closed = true
+				_update_processing()
 			_land_everything()
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+			_inactive = false
+			_last_frame = -2
+			_update_processing()
 
 
 ## A hidden tab is the last moment the page gets: flush, persist, then beacon, because

@@ -51,6 +51,8 @@ var _outbox: Array = []
 var _dropped := 0
 var _performance := {}
 var _measures := {}
+var measures_frames := false
+var measures_hangs := false
 var hang_threshold_ms := 500.0
 var _last_hang := -INF
 var _screen_load_times: Array[float] = []
@@ -121,6 +123,8 @@ func _refresh_measures() -> void:
 	for kind in ["app_start", "hangs", "screen_load", "frames", "network"]:
 		var sampled: bool = kind in ["app_start", "hangs"] or _sample < _sample_rate
 		_measures[kind] = sampled and not _opted_out and not is_same(_performance.get(kind), false)
+	measures_frames = measures("frames")
+	measures_hangs = measures("hangs")
 
 
 func _setting(opts: Dictionary, key: String, fallback: int, low: int, high: int) -> int:
@@ -203,7 +207,7 @@ func record_screen_load(ms: float) -> void:
 
 
 func record_hang(ms: float) -> void:
-	if not measures("hangs") or not _valid_measurement(ms) or ms < hang_threshold_ms:
+	if not measures_hangs or not _valid_measurement(ms) or ms < hang_threshold_ms:
 		return
 	var now := _mono_now()
 	if now - _last_hang < 10000:
@@ -226,10 +230,10 @@ func _valid_measurement(ms: float) -> bool:
 	return true
 
 
-func record_frame(ms: float) -> void:
-	if measures("frames"):
+func record_frame(ms: float, now := -1.0) -> void:
+	if measures_frames:
 		var scene: String = _errors.screen_name if _errors != null else ""
-		_summaries.record_frame(scene if not scene.is_empty() else "unknown", ms, _mono_now())
+		_summaries.record_frame(scene if not scene.is_empty() else "unknown", ms, _mono_now() if now < 0 else now)
 
 
 func record_call(endpoint: String, method: String, ms: float, status: int = 0) -> void:
