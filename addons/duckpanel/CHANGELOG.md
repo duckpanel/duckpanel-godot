@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The README says that crashes of the engine itself are not reported.
 - The README explains how to scrub error messages in `before_send` and why Godot games have no symbol files to upload.
 - Set `attach_logs: true` to attach up to 500 recent lines of game and engine output to error reports (Godot 4.5+).
 - Opt in to error screenshots with `attach_screenshot`. Text fields are masked by default.

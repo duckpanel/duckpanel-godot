@@ -331,6 +331,11 @@ without variables. Console output and engine warnings are included only if you e
 from the editor reports as `development`, an export as `production`, and the Errors page shows
 `production` by default.
 
+**Crashes of the engine itself.** The add-on reports script errors but does not report native
+crashes of the engine. Godot prints crash details only in the editor and in debug exports.
+Godot's official release export templates have no crash handler, so a crash in a release build
+leaves nothing for the add-on to report.
+
 ### Symbol files
 
 A Godot game has no symbol files to upload. Script errors already arrive with the file and
