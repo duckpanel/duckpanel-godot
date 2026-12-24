@@ -102,7 +102,7 @@ func test_bad_options() -> void:
 	OS.remove_logger(w)
 	t.assert_eq(w.count("duckpanel: invalid no_screenshot_on"), 2, "once per bad list")
 	t.assert_eq(w.count("duckpanel: invalid attach_on"), 1, "invalid eligibility")
-	t.assert_eq(w.count("duckpanel: device logs"), 1, "unsupported logs")
+	t.assert_eq(w.count("duckpanel: device logs"), 0, "logs supported")
 	t.assert_eq(masks, [], "fail closed")
 
 
