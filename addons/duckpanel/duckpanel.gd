@@ -10,6 +10,7 @@ const DEFAULT_ENDPOINT = "https://ingest.duckpanel.io"
 ## Relative, so the add-on's own files are found from whatever folder it was unpacked into:
 ## `preload` resolves a relative path against this script's directory.
 const Client = preload("client.gd")
+const Attachments = preload("attachments.gd")
 const Errors = preload("errors.gd")
 const Wire = preload("wire.gd")
 ## The engine logger, loaded by name and only on 4.5+: `Logger` does not exist before it.
@@ -36,6 +37,7 @@ const REQUEST_TIMEOUT_S := 30.0
 
 var _client: Client
 var _errors: Errors
+var _attachments: Attachments
 ## The engine logger while it is registered (`Logger` itself is 4.5+, so it is untyped here).
 var _logger
 var _base := ""
@@ -206,6 +208,8 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	_url = "%s/v1/batch?key=%s" % [base, key.uri_encode()]
 	_client = Client.new(key, opts, STORAGE_DIR, _now_ms, monotonic_ms)
 	_errors = Errors.new(opts, _now_ms)
+	_attachments = Attachments.new(opts, _now_ms, _client._mono_now)
+	_errors.attach = _attachments.attach
 	_client.attach_errors(_errors)
 	if _cold_ms >= 0:
 		_client.record_app_start(_cold_ms, "cold")

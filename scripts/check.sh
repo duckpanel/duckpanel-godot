@@ -61,6 +61,7 @@ process.stdin
       "client.gd",
       "summaries.gd",
       "errors.gd",
+      "attachments.gd",
       "wire.gd",
       "version.gd",
       "error_logger.gd",

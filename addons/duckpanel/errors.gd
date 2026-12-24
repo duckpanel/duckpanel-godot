@@ -42,6 +42,7 @@ var capture_errors := true
 var environment := "production"
 var release := ""
 var screen_name := ""
+var attach := Callable()
 ## Called with the report; returns it (edited or not), or `null` to drop it (§7.4).
 var before_send: Callable
 ## The clock the limiter and the crumbs read, in milliseconds. The node passes its own.
@@ -299,6 +300,8 @@ func _report_of(source: Dictionary) -> Dictionary:
 	# as the web SDK's JSON round-trip does — and in `send_error` too, for what the client merges
 	# in after this.
 	report_after = finite(report_after)
+	if attach.is_valid():
+		attach.call(report_after, screen_name)
 	_hold_to_budget(report_after)
 	return report_after
 
