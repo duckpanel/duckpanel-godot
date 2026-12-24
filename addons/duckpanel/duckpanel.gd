@@ -233,7 +233,7 @@ func init(key: String, endpoint = "", opts: Dictionary = {}) -> void:
 	add_child(_upload_http)
 	if OS.has_feature("web"):
 		_listen_for_a_hidden_tab()
-	_install_engine_logger()
+	_install_engine_logger(is_same(opts.get("attach_logs"), true))
 	_warn_if_the_export_has_no_call_stacks()
 	# Batches left behind by the last run are due immediately.
 	_send_one()
@@ -356,6 +356,7 @@ func reset() -> void:
 	if _client == null:
 		_warn_before_init("reset")
 		return
+	_attachments.clear_lines()
 	_client.reset()
 	_upload_http.cancel_request()
 
@@ -366,6 +367,8 @@ func opt_out() -> void:
 	if _client == null:
 		_warn_before_init("opt_out")
 		return
+	_attachments.stop_recording()
+	_attachments.clear_lines()
 	_client.opt_out()
 	_upload_http.cancel_request()
 	_update_processing()
@@ -377,6 +380,7 @@ func opt_in() -> void:
 		_warn_before_init("opt_in")
 		return
 	_client.opt_in()
+	_attachments.start_recording()
 	_update_processing()
 
 
@@ -459,13 +463,20 @@ func _on_scene_changed() -> void:
 
 
 ## Registers the engine logger on 4.5+, and says once what a game on 4.3 / 4.4 loses.
-func _install_engine_logger() -> void:
-	if not _errors.capture_errors:
+func _install_engine_logger(logs: bool) -> void:
+	if not _errors.capture_errors and not logs:
 		return
 	if not _engine_supports_logger():
-		print(PRE_4_5_NOTICE)
+		if _errors.capture_errors:
+			print(PRE_4_5_NOTICE)
+		if logs:
+			_attachments.logs_supported = false
+			push_warning("duckpanel: device logs need Godot 4.5 or newer")
 		return
-	_logger = load(_own_dir().path_join(LOGGER_PATH)).new(_errors)
+	if logs and not is_opted_out():
+		_attachments.start_recording()
+	_logger = load(_own_dir().path_join(LOGGER_PATH)).new(
+		_errors if _errors.capture_errors else null, _attachments if logs else null)
 	OS.call("add_logger", _logger)
 
 

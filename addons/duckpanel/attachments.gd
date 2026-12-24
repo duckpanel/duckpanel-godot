@@ -7,7 +7,7 @@ const MAX_BYTES := 307200
 const MAX_HELD_BYTES := 5242880
 
 var logs_supported := true
-var log_source := func() -> Array: return []
+var log_source: Callable = _snapshot
 var source := func(_mask: bool) -> Dictionary: return {}
 var no_capture_shown := func() -> bool: return false
 var clock_ms: Callable
@@ -15,6 +15,10 @@ var mono_ms: Callable
 var held := {}
 var uploading := ""
 
+var _lines := []
+var _lines_mutex := Mutex.new()
+var _recording := false
+var _sgr := RegEx.create_from_string("\u001b\\[[0-9;]*m")
 var _logs := false
 var _enabled := false
 var _all := false
@@ -43,6 +47,59 @@ func _init(opts: Dictionary, clock: Callable, mono: Callable) -> void:
 	_has_veto = opts.has("before_attachment")
 	if opts.get("before_attachment") is Callable:
 		_veto = opts.before_attachment
+
+
+func start_recording() -> void:
+	_lines_mutex.lock()
+	_recording = _logs and logs_supported
+	_lines_mutex.unlock()
+
+
+func stop_recording() -> void:
+	_lines_mutex.lock()
+	_recording = false
+	_lines_mutex.unlock()
+
+
+func clear_lines() -> void:
+	_lines_mutex.lock()
+	_lines.clear()
+	_lines_mutex.unlock()
+
+
+func _snapshot() -> Array:
+	_lines_mutex.lock()
+	var snapshot := _lines.duplicate()
+	_lines_mutex.unlock()
+	return snapshot
+
+
+# Engine callbacks can arrive on any thread. Keep each message together.
+func add_output(message: String) -> void:
+	_lines_mutex.lock()
+	if _recording:
+		for piece in _sgr.sub(message, "", true).trim_suffix("\n").split("\n"):
+			_append_line(piece)
+	_lines_mutex.unlock()
+
+
+func add_engine_error(function: String, file: String, line: int, code: String, rationale: String, error_type: int) -> void:
+	# Engine error types in enum order, also parseable on 4.3 and 4.4.
+	const KINDS := ["ERROR", "WARNING", "SCRIPT ERROR", "SHADER ERROR"]
+	var kind: String = KINDS[error_type] if error_type >= 0 and error_type < KINDS.size() else "ERROR"
+	var message := "%s: %s" % [kind, code if rationale.is_empty() else rationale]
+	var location := "   at: %s (%s:%d)" % [function, file, line]
+	_lines_mutex.lock()
+	if _recording:
+		_append_line(message)
+		_append_line(location)
+	_lines_mutex.unlock()
+
+
+func _append_line(line: String) -> void:
+	_lines.append(cut_utf8(line, 2048))
+	if _lines.size() > 500:
+		_lines.pop_front()
 
 
 static func screen_blocked(patterns: Array, screen: String) -> bool:

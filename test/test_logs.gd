@@ -140,3 +140,117 @@ func test_held_limits() -> void:
 	full.resize(5242880)
 	a.held = {0: {"bytes": full}}
 	t.assert_eq(_report(a), [], "byte limit")
+
+
+const Duckpanel = preload("res://addons/duckpanel/duckpanel.gd")
+const NodeTests = preload("res://test/test_node.gd")
+const ErrorsOnPurpose = preload("res://test/errors_on_purpose.gd")
+
+
+func _node(opts: Dictionary, version := Vector2i.ZERO) -> Duckpanel:
+	var node := Duckpanel.new()
+	node.engine_version = version
+	t.root.add_child(node)
+	node.init("dpk_logs_%d" % Time.get_ticks_usec(), "http://127.0.0.1:1", opts)
+	return node
+
+
+func _stop(node: Duckpanel) -> void:
+	var path := "user://duckpanel/%s.json" % node._key
+	node.free()
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+
+func test_engine_output_in_order() -> void:
+	var node := _node({"attach_logs": true, "capture_errors": false})
+	print("plain")
+	print_rich("[b]rich[/b]")
+	printerr("stderr")
+	print("first\n\nlast")
+	var thread := Thread.new()
+	thread.start(func(): print("worker"))
+	thread.wait_to_finish()
+	push_warning("watch")
+	var output: Array = node._attachments.log_source.call()
+	t.assert_eq(output.slice(0, 8), ["plain", "rich", "stderr", "first", "", "last", "worker", "WARNING: watch"], "engine lines")
+	t.assert_true(output.size() == 9 and output[8].begins_with("   at: push_warning ("), "warning location")
+	output.clear()
+	t.assert_eq(node._attachments.log_source.call().size(), 9, "snapshot is independent")
+	_stop(node)
+
+
+func test_logging_disabled() -> void:
+	for opts in [{}, {"capture_errors": false}, {"capture_errors": false, "attach_logs": "yes"}]:
+		var node := _node(opts)
+		print("ignored")
+		t.assert_eq(node._attachments.log_source.call(), [], "no output")
+		t.assert_eq(node._logger != null, opts.is_empty(), "only automatic reports need a logger")
+		_stop(node)
+
+
+func test_logging_consent() -> void:
+	var node := _node({"attach_logs": true, "opt_out_by_default": true})
+	var source := node._attachments.log_source
+	print("private")
+	t.assert_eq(source.call(), [], "initial opt out")
+	node.opt_in()
+	print("public")
+	t.assert_eq(source.call(), ["public"], "opt in")
+	node.opt_out()
+	print("private")
+	t.assert_eq(source.call(), [], "opt out clears and stops")
+	node.opt_in()
+	print("previous player")
+	node.reset()
+	t.assert_eq(source.call(), [], "reset clears")
+	_stop(node)
+
+
+func test_recorded_line_limits() -> void:
+	var node := _node({"attach_logs": true})
+	for i in 501:
+		node._attachments.add_output(str(i))
+	node._attachments.add_output("é".repeat(1200))
+	var output: Array = node._attachments.log_source.call()
+	t.assert_eq(output.size(), 500, "bounded before attachment")
+	if not output.is_empty():
+		t.assert_eq(output[0], "2", "oldest dropped")
+		t.assert_eq(output[-1], "é".repeat(1024), "cut on entry")
+	_stop(node)
+
+
+func test_logs_before_4_5() -> void:
+	var warnings := NodeTests.EndpointWarnings.new()
+	OS.add_logger(warnings)
+	var node := _node({"attach_logs": true}, Vector2i(4, 4))
+	OS.remove_logger(warnings)
+	t.assert_eq(warnings.messages.count("duckpanel: device logs need Godot 4.5 or newer"), 1, "one warning")
+	t.assert_true(node._logger == null, "no logger")
+	node._attachments.log_source = func(): return ["ignored"]
+	t.assert_eq(_report(node._attachments), [], "unsupported")
+	_stop(node)
+
+
+func test_script_error_with_device_log() -> void:
+	var node := _node({"attach_logs": true})
+	print("p4 marker")
+	ErrorsOnPurpose.new().boom()
+	var reports: Array = node._errors.drain()
+	t.assert_eq(reports.size(), 1, "one automatic report")
+	if not reports.is_empty():
+		var items: Array = reports[0].get("$attachments", [])
+		t.assert_eq(items.size(), 1, "one log")
+		if not items.is_empty():
+			t.assert_eq(items[0].kind, "log", "log listed")
+			var body := _text(node._attachments.held[items[0].id].bytes)
+			t.assert_true(body.contains("p4 marker\nSCRIPT ERROR: "), "output includes the triggering error")
+	_stop(node)
+
+
+func test_unknown_engine_error_type() -> void:
+	var a := Attachments.new({"attach_logs": true}, clock.ms, clock.ms)
+	a.start_recording()
+	a.add_engine_error("run", "game.gd", 7, "unknown", "", 99)
+	a.add_output("later")
+	t.assert_eq(a.log_source.call(), ["ERROR: unknown", "   at: run (game.gd:7)", "later"], "unknown type falls back to ERROR")
