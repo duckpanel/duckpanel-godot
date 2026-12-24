@@ -151,6 +151,14 @@ func test_performance_switches() -> void:
 	defaults.opt_out()
 	for kind in kinds:
 		t.assert_true(not defaults.measures(kind), kind + " opted out")
+	for c in [defaults, switched, zero, one, off]:
+		c.opt_out()
+		for kind in kinds:
+			t.assert_true(not c.measures(kind), kind + " off without consent")
+		c.opt_in()
+		for kind in kinds:
+			var enabled: bool = c != off and not (c == switched and kind == "frames")
+			t.assert_eq(c.measures(kind), enabled and (c != zero or kind in ["app_start", "hangs"]), kind + " restored")
 
 
 func test_invalid_sample_rates() -> void:
@@ -274,3 +282,97 @@ func test_summary_lifecycle_batch() -> void:
 		var batch = JSON.parse_string(node._client.beacon_bodies()[0])
 		t.assert_eq(batch.events[0].event, "$frame_stats", "in lifecycle batch")
 		node.free()
+
+
+func test_app_start() -> void:
+	var c := _client({"performance_sample_rate": 0, "app_version": "1"})
+	c.register({"plan": "pro"})
+	var w = _warnings()
+	c.record_app_start(812, "cold")
+	c.record_app_start(60001, "warm")
+	t.assert_eq(w.warnings.size(), 0, "overlong start silently dropped")
+	c.record_app_start(-1, "cold")
+	c.record_app_start(INF, "cold")
+	OS.remove_logger(w)
+	t.assert_eq(w.count("duckpanel: "), 2, "invalid starts warn")
+	t.assert_eq(c._queue.size(), 1, "only valid start at rate zero")
+	t.assert_eq(c._queue[0].event, "$app_start", "start")
+	var expected := {"$duration_ms": 812, "$start_kind": "cold", "$session_id": c._session_id}
+	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
+		if c._auto_props.has(key):
+			expected[key] = c._auto_props[key]
+	t.assert_eq(c._queue[0].props, expected, "only performance properties")
+
+
+func test_screen_load() -> void:
+	var c := _client({"flush_at": 100})
+	c.attach_errors(Errors.new({}, clock.ms))
+	c.record_screen_load(240)
+	c.screen("Home")
+	c.record_screen_load(60001)
+	t.assert_eq(c.pending_events(), 0, "missing screen or too long")
+	c.record_screen_load(240)
+	t.assert_eq(c._queue[0].event, "$screen_load", "load")
+	t.assert_eq(c._queue[0].props["$screen_name"], "Home", "current screen")
+	t.assert_eq(c._queue[0].props["$duration_ms"], 240, "duration")
+	mono += 59999
+	for i in 60:
+		c.record_screen_load(240)
+	t.assert_eq(c.pending_events(), 60, "minute limit")
+	mono += 1
+	c.record_screen_load(240.5)
+	c.record_screen_load(300)
+	t.assert_eq(c.pending_events(), 61, "only first slot expired")
+	t.assert_eq(c._queue.back().props["$duration_ms"], 241, "rounded half up")
+
+
+func test_hang() -> void:
+	var c := _client({"performance_sample_rate": 0})
+	c.attach_errors(Errors.new({}, clock.ms))
+	c.record_hang(499)
+	c.record_hang(600)
+	c.record_hang(600)
+	t.assert_eq(c._queue.size(), 1, "threshold and cooldown")
+	t.assert_eq(c._queue[0].event, "$hang", "hang")
+	t.assert_eq(c._queue[0].props["$duration_ms"], 600, "duration")
+	t.assert_true(not c._queue[0].props.has("$screen_name"), "unknown screen omitted")
+	c.screen("Home")
+	mono += 9999
+	c.record_hang(800)
+	mono += 1
+	c.record_hang(700)
+	t.assert_eq(c._queue.size(), 2, "cooldown expired")
+	t.assert_eq(c._queue.back().props["$screen_name"], "Home", "screen")
+	t.assert_eq(c._queue.back().props["$duration_ms"], 700, "next hang")
+
+
+func test_hang_threshold() -> void:
+	for pair in [[100, 250], ["x", 500], [INF, 500], [800, 800]]:
+		var threshold: int = pair[1]
+		var w = _warnings()
+		var c := _client({"hang_threshold_ms": pair[0]})
+		OS.remove_logger(w)
+		t.assert_eq(c.hang_threshold_ms, threshold, "effective threshold")
+		t.assert_eq(w.count("hang_threshold_ms"), 0 if threshold == 800 else 1, "threshold warning")
+		c.record_hang(threshold - 10)
+		t.assert_eq(c.pending_events(), 0, "below threshold")
+		c.record_hang(threshold + 10)
+		t.assert_eq(c.pending_events(), 1, "above threshold")
+
+
+func test_recorder_switches() -> void:
+	var off := _client({"performance": {"app_start": false, "screen_load": false, "hangs": false}})
+	var out := _client()
+	out.opt_out()
+	for c in [off, out]:
+		c.attach_errors(Errors.new({}, clock.ms))
+		c.screen("Home")
+		c.record_app_start(812, "cold")
+		c.record_screen_load(240)
+		c.record_hang(600)
+		t.assert_eq(c.pending_events(), 0, "disabled or opted out")
+	var zero := _client({"performance_sample_rate": 0})
+	zero.attach_errors(Errors.new({}, clock.ms))
+	zero.screen("Home")
+	zero.record_screen_load(240)
+	t.assert_eq(zero.pending_events(), 0, "sampled out")

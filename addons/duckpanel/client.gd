@@ -50,6 +50,10 @@ var _queue: Array = []
 var _outbox: Array = []
 var _dropped := 0
 var _performance := {}
+var _measures := {}
+var hang_threshold_ms := 500.0
+var _last_hang := -INF
+var _screen_load_times: Array[float] = []
 var _summaries := Summaries.new()
 var _sample_rate := 1.0
 var _sample := -1.0
@@ -77,6 +81,14 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 	_max_queued_events = _setting(opts, "max_queued_events", 10_000, 100, 100_000)
 	if opts.get("performance") is Dictionary:
 		_performance = opts["performance"].duplicate()
+	var threshold = opts.get("hang_threshold_ms", 500)
+	if not (threshold is int or threshold is float) or not is_finite(threshold):
+		push_warning("duckpanel: hang_threshold_ms must be a finite number, using 500")
+	elif threshold < 250:
+		push_warning("duckpanel: hang_threshold_ms below minimum, using 250")
+		hang_threshold_ms = 250
+	else:
+		hang_threshold_ms = threshold
 	var rate = opts.get("performance_sample_rate", 1.0)
 	if not (rate is int or rate is float) or not is_finite(rate):
 		push_warning("duckpanel: performance_sample_rate must be a finite number, using 1")
@@ -96,16 +108,19 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 			_sample = randf()
 		_dirty = true
 	_last_track_at = _now()
+	_refresh_measures()
 	_last_build_at = _last_track_at
 
 
 ## For the add-on's own measuring.
 func measures(kind: String) -> bool:
-	if _opted_out or is_same(_performance.get(kind), false):
-		return false
-	if kind in ["app_start", "hangs"]:
-		return true
-	return kind in ["screen_load", "frames", "network"] and _sample < _sample_rate
+	return _measures.get(kind, false)
+
+
+func _refresh_measures() -> void:
+	for kind in ["app_start", "hangs", "screen_load", "frames", "network"]:
+		var sampled: bool = kind in ["app_start", "hangs"] or _sample < _sample_rate
+		_measures[kind] = sampled and not _opted_out and not is_same(_performance.get(kind), false)
 
 
 func _setting(opts: Dictionary, key: String, fallback: int, low: int, high: int) -> int:
@@ -168,6 +183,49 @@ func _mono_now() -> float:
 
 
 ## For the add-on's own measuring.
+func record_app_start(ms: float, kind: String) -> void:
+	if measures("app_start") and _valid_measurement(ms) and ms <= 60000:
+		_queue_performance("$app_start", {"$duration_ms": roundi(ms), "$start_kind": kind})
+
+
+func record_screen_load(ms: float) -> void:
+	if not measures("screen_load") or not _valid_measurement(ms) or ms > 60000:
+		return
+	if _errors == null or _errors.screen_name.is_empty():
+		return
+	var now := _mono_now()
+	if _screen_load_times.size() == 60:
+		if now - _screen_load_times.front() < 60000:
+			return
+		_screen_load_times.pop_front()
+	_screen_load_times.append(now)
+	_queue_performance("$screen_load", {"$duration_ms": roundi(ms), "$screen_name": _errors.screen_name})
+
+
+func record_hang(ms: float) -> void:
+	if not measures("hangs") or not _valid_measurement(ms) or ms < hang_threshold_ms:
+		return
+	var now := _mono_now()
+	if now - _last_hang < 10000:
+		return
+	_last_hang = now
+	_send_hang(ms)
+
+
+func _send_hang(ms: float) -> void:
+	var fields := {"$duration_ms": roundi(ms)}
+	if _errors != null and not _errors.screen_name.is_empty():
+		fields["$screen_name"] = _errors.screen_name
+	_queue_performance("$hang", fields)
+
+
+func _valid_measurement(ms: float) -> bool:
+	if not is_finite(ms) or ms < 0:
+		push_warning("duckpanel: invalid performance measurement, ignored")
+		return false
+	return true
+
+
 func record_frame(ms: float) -> void:
 	if measures("frames"):
 		var scene: String = _errors.screen_name if _errors != null else ""
@@ -311,6 +369,7 @@ func opt_out() -> void:
 	_timers.clear()
 	_opt_choice = "out"
 	_opted_out = true
+	_refresh_measures()
 	if _errors != null:
 		_errors.clear()
 	_queue = []
@@ -325,6 +384,7 @@ func opt_out() -> void:
 func opt_in() -> void:
 	_opt_choice = "in"
 	_opted_out = false
+	_refresh_measures()
 	if _errors != null:
 		_errors.clear()
 	_dirty = true
