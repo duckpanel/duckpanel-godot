@@ -57,7 +57,8 @@ func _read_commands() -> void:
 func _execute(command: Dictionary) -> void:
 	var value = null
 	var options: Dictionary = command.get("options", {})
-	var props: Dictionary = command.get("props", {})
+	# Untyped: the group limits send props that are not an object, which the SDK must refuse itself.
+	var props = command.get("props", {})
 	match command.cmd:
 		"init":
 			if options.get("network_name") == "test":
