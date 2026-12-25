@@ -17,6 +17,8 @@ const SESSION_TIMEOUT_MS := 30 * 60 * 1000
 
 ## The event name an error report travels under (§7.1).
 const ERROR_EVENT := "$error"
+
+## Only the SDK may set these event properties.
 const RESERVED_PROPS := [
 	"$session_start", "$groups", "$referrer_host", "$utm_source", "$utm_medium", "$utm_campaign", "$utm_term", "$utm_content",
 ]
@@ -185,8 +187,12 @@ func send_error(props: Dictionary) -> void:
 	var now := _now()
 	_touch(now)
 	var report: Dictionary = Errors.finite(_merged(props, false))
-	if not _super_props.is_empty() and JSON.stringify(report).to_utf8_buffer().size() > Errors.MAX_REPORT_BYTES:
-		report = Errors.finite(_merged(props, false, false))
+	if JSON.stringify(report).to_utf8_buffer().size() > Errors.MAX_REPORT_BYTES:
+		if not _super_props.is_empty():
+			report = Errors.finite(_merged(props, false, false))
+		if _super_props.is_empty() or JSON.stringify(report).to_utf8_buffer().size() > Errors.MAX_REPORT_BYTES:
+			push_warning("duckpanel: refused an oversized error report")
+			return
 	_enqueue(ERROR_EVENT, now, report, _ttl_for(ERROR_EVENT, now, {}))
 
 
@@ -312,6 +318,7 @@ func _queue_performance(event: String, fields: Dictionary, caller: Dictionary = 
 			return
 	props.merge(caller, true)
 	props.merge(fields, true)
+	_add_session_mark(props)
 	var reason := Wire.invalid_reason(event, props)
 	if not reason.is_empty():
 		push_warning("duckpanel: refused the event '%s': %s" % [event, reason])
@@ -552,6 +559,7 @@ func _merged(props: Dictionary, include_release: bool, include_super := true) ->
 		merged.merge(_release_props(), true)
 	merged["$session_id"] = _session_id
 	merged.merge(props, true)
+	_add_session_mark(merged)
 	return merged.duplicate(true)
 
 
@@ -574,15 +582,21 @@ func _ttl_for(event: String, now: int, opts: Dictionary) -> int:
 	return mini(own, init_days)
 
 
-## The one queue path: what a batch is built from, and when.
-func _enqueue(event: String, now: int, props: Dictionary, ttl_days: int = 0) -> void:
+func _add_session_mark(props: Dictionary) -> void:
 	if not _session_marked and props.has("$session_id"):
 		props["$session_start"] = true
-		_session_marked = true
+	else:
+		props.erase("$session_start")
+
+
+## The one queue path: what a batch is built from, and when.
+func _enqueue(event: String, now: int, props: Dictionary, ttl_days: int = 0) -> void:
 	var queued := {"event": event, "time": now, "distinct_id": _distinct, "props": props}
 	if ttl_days > 0:
 		queued["ttl_days"] = ttl_days
 	_queue.append(queued)
+	if props.has("$session_start"):
+		_session_marked = true
 	_dirty = true
 	_trim()
 	if _queue.size() >= _flush_at:
@@ -684,7 +698,7 @@ func _load() -> void:
 		_distinct = saved["distinct_id"]
 		_anon = str(saved.get("anon_id", _distinct))
 	if typeof(saved.get("super")) == TYPE_DICTIONARY:
-		_super_props = _caller_props(saved["super"])
+		_super_props = saved["super"]
 	if typeof(saved.get("queue")) == TYPE_ARRAY:
 		_queue = saved["queue"]
 	if typeof(saved.get("outbox")) == TYPE_ARRAY:

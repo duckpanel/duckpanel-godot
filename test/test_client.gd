@@ -811,3 +811,20 @@ func test_reserved_props() -> void:
 	t.assert_eq(props.get("$session_start"), true, "caller cannot suppress mark")
 	t.assert_true(not props.has("$groups") and not props.has("$utm_source"), "reserved keys dropped")
 	t.assert_true(not c._queue[1].props.has("$session_start"), "caller cannot add mark")
+
+
+func test_session_mark_counts_in_limits() -> void:
+	var c := _client({"release": "1", "update_id": "2"})
+	c.register({"plan": "pro"})
+	var props := {}
+	var base := c._super_props.size() + c._auto_props.size() + c._release_props().size() + 1
+	for i in Wire.MAX_PROPS - base:
+		props["key%d" % i] = i
+	var catcher = _warn_catcher()
+	c.track("full", props)
+	if catcher != null:
+		OS.remove_logger(catcher)
+		t.assert_eq(catcher.count("256 properties"), 1, "the mark exceeds the property limit")
+	t.assert_eq(c._queue.size(), 0, "refuse the oversized first event")
+	c.track("next")
+	t.assert_eq(c._queue.back().props.get("$session_start"), true, "refusal preserves the mark")
