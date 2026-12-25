@@ -754,3 +754,60 @@ func test_release_before_send() -> void:
 	var props: Dictionary = c._queue[0].props
 	t.assert_eq(props.get("$environment"), "production", "errors include production")
 	t.assert_true(not props.has("$release") and not props.has("$update_id"), "hook removals survive")
+
+
+func test_session_mark() -> void:
+	var c := _client()
+	c.opt_out()
+	c.track("ignored")
+	c.opt_in()
+	c.track("")
+	var errors := Errors.new({"before_send": func(_report): return null}, clock.ms)
+	c.attach_errors(errors)
+	errors.note_capture("ignored")
+	for report in errors.drain():
+		c.send_error(report)
+	c.track("a")
+	c.track("b")
+	t.assert_eq(c._queue.size(), 2, "only accepted events queue")
+	t.assert_eq(c._queue[0].props.get("$session_start"), true, "first accepted event")
+	t.assert_true(not c._queue[1].props.has("$session_start"), "only once")
+	c.reset()
+	c.track("c")
+	t.assert_eq(c._queue.back().props.get("$session_start"), true, "after reset")
+	clock.now += 30 * 60 * 1000
+	c.track("d")
+	t.assert_eq(c._queue.back().props.get("$session_start"), true, "after idle")
+	c.save_now()
+	var restarted := Client.new("dpk_test", {}, dir, clock.ms)
+	restarted.track("e")
+	t.assert_eq(restarted._queue.back().props.get("$session_start"), true, "mark resets on launch")
+
+
+func test_session_mark_performance() -> void:
+	var c := _client()
+	c._queue_performance("$frame_stats", {}, {}, true)
+	c.record_app_start(100, "cold")
+	c.track("a")
+	t.assert_true(not c._queue[0].props.has("$session_start"), "summary never marked")
+	t.assert_eq(c._queue[1].props.get("$session_start"), true, "app start takes the mark")
+	t.assert_true(not c._queue[2].props.has("$session_start"), "already marked")
+
+
+func test_reserved_props() -> void:
+	var c := _client()
+	var catcher = _warn_catcher()
+	c.register({"$session_start": "x", "plan": "pro"})
+	c.track("a", {"$session_start": false, "$groups": {}, "$utm_source": "x"})
+	c.track("b", {"$session_start": true})
+	if catcher != null:
+		OS.remove_logger(catcher)
+		t.assert_eq(catcher.warnings.size(), 3, "one warning per call")
+		t.assert_eq(catcher.count("$session_start"), 3, "names session mark")
+		t.assert_eq(catcher.count("$groups"), 1, "names groups")
+		t.assert_eq(catcher.count("$utm_source"), 1, "names source")
+	t.assert_eq(c._super_props, {"plan": "pro"}, "only ordinary properties registered")
+	var props: Dictionary = c._queue[0].props
+	t.assert_eq(props.get("$session_start"), true, "caller cannot suppress mark")
+	t.assert_true(not props.has("$groups") and not props.has("$utm_source"), "reserved keys dropped")
+	t.assert_true(not c._queue[1].props.has("$session_start"), "caller cannot add mark")

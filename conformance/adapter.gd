@@ -24,7 +24,7 @@ func _initialize() -> void:
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment", "release_on_events",
-			"app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
+			"session_start", "app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
 		],
 		"skips": {
 			"C-PLAT-4": "GDScript has no exception objects.",

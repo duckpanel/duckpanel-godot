@@ -17,6 +17,9 @@ const SESSION_TIMEOUT_MS := 30 * 60 * 1000
 
 ## The event name an error report travels under (§7.1).
 const ERROR_EVENT := "$error"
+const RESERVED_PROPS := [
+	"$session_start", "$groups", "$referrer_host", "$utm_source", "$utm_medium", "$utm_campaign", "$utm_term", "$utm_content",
+]
 const RESERVED_EVENTS := [
 	ERROR_EVENT, "$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats",
 ]
@@ -40,6 +43,7 @@ var _distinct: String
 ## The anonymous id: the same as `distinct_id` until `identify` separates them.
 var _anon: String
 var _session_id: String
+var _session_marked := false
 var _last_track_at: int
 var _last_build_at: int
 var _super_props := {}
@@ -157,7 +161,7 @@ func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void
 	_touch(now)
 
 	# Auto and session properties sit under the caller's, so the caller always wins.
-	var merged := _merged(props, true)
+	var merged := _merged(_caller_props(props), true)
 
 	var reason := Wire.invalid_reason(event, merged)
 	if not reason.is_empty():
@@ -328,10 +332,24 @@ func screen(name: String) -> void:
 			_errors.add_crumb("screen", name)
 
 
+func _caller_props(props: Dictionary) -> Dictionary:
+	var dropped: Array[String] = []
+	for key in RESERVED_PROPS:
+		if props.has(key):
+			dropped.append(key)
+	if dropped.is_empty():
+		return props
+	var clean := props.duplicate()
+	for key in dropped:
+		clean.erase(key)
+	push_warning("duckpanel: ignored reserved properties: " + ", ".join(dropped))
+	return clean
+
+
 func register(props: Dictionary) -> void:
 	if _opted_out:
 		return
-	_super_props.merge(props.duplicate(true), true)
+	_super_props.merge(_caller_props(props).duplicate(true), true)
 	_dirty = true
 
 
@@ -373,6 +391,7 @@ func reset() -> void:
 	if _errors != null:
 		_errors.clear_trail()
 	_session_id = Wire.uuid4()
+	_session_marked = false
 	_last_track_at = _now()
 	_dirty = true
 
@@ -508,6 +527,7 @@ func outbox_size() -> int:
 func _touch(now: int) -> void:
 	if now - _last_track_at >= SESSION_TIMEOUT_MS:
 		_session_id = Wire.uuid4()
+		_session_marked = false
 	_last_track_at = now
 
 
@@ -556,6 +576,9 @@ func _ttl_for(event: String, now: int, opts: Dictionary) -> int:
 
 ## The one queue path: what a batch is built from, and when.
 func _enqueue(event: String, now: int, props: Dictionary, ttl_days: int = 0) -> void:
+	if not _session_marked and props.has("$session_id"):
+		props["$session_start"] = true
+		_session_marked = true
 	var queued := {"event": event, "time": now, "distinct_id": _distinct, "props": props}
 	if ttl_days > 0:
 		queued["ttl_days"] = ttl_days
@@ -661,7 +684,7 @@ func _load() -> void:
 		_distinct = saved["distinct_id"]
 		_anon = str(saved.get("anon_id", _distinct))
 	if typeof(saved.get("super")) == TYPE_DICTIONARY:
-		_super_props = saved["super"]
+		_super_props = _caller_props(saved["super"])
 	if typeof(saved.get("queue")) == TYPE_ARRAY:
 		_queue = saved["queue"]
 	if typeof(saved.get("outbox")) == TYPE_ARRAY:

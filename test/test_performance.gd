@@ -38,7 +38,7 @@ func test_checkout() -> void:
 	t.assert_eq(event.event, "$timing", "event name")
 	t.assert_eq(event.time, clock.now, "wall time")
 	t.assert_eq(event.ttl_days, 7, "init lifetime")
-	var expected := {"$name": "checkout", "$duration_ms": 1234, "cart": 3, "$session_id": c._session_id}
+	var expected := {"$name": "checkout", "$duration_ms": 1234, "cart": 3, "$session_id": c._session_id, "$session_start": true}
 	if Errors.default_environment() != "production":
 		expected["$environment"] = Errors.default_environment()
 	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
@@ -299,7 +299,7 @@ func test_app_start() -> void:
 	t.assert_eq(w.count("duckpanel: "), 2, "invalid starts warn")
 	t.assert_eq(c._queue.size(), 1, "only valid start at rate zero")
 	t.assert_eq(c._queue[0].event, "$app_start", "start")
-	var expected := {"$duration_ms": 812, "$start_kind": "cold", "$session_id": c._session_id}
+	var expected := {"$duration_ms": 812, "$start_kind": "cold", "$session_id": c._session_id, "$session_start": true}
 	if Errors.default_environment() != "production":
 		expected["$environment"] = Errors.default_environment()
 	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
