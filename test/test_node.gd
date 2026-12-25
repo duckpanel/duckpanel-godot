@@ -242,6 +242,11 @@ func test_calls_before_init_are_ignored() -> void:
 	node.name = "Duckpanel"
 	t.root.add_child(node)
 	node.track("ignored")
+	var logger := EndpointWarnings.new()
+	OS.add_logger(logger)
+	node.group("team", "blue")
+	OS.remove_logger(logger)
+	t.assert_true(str(logger.messages).contains("group() before init"), "warn before init")
 	node.register({"a": 1})
 	node.identify("ignored")
 	node.set_user_properties({"a": 1})

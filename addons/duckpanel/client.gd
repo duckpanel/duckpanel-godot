@@ -23,7 +23,7 @@ const RESERVED_PROPS := [
 	"$session_start", "$groups", "$referrer_host", "$utm_source", "$utm_medium", "$utm_campaign", "$utm_term", "$utm_content",
 ]
 const RESERVED_EVENTS := [
-	ERROR_EVENT, "$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats",
+	ERROR_EVENT, "$group_set", "$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats",
 ]
 
 ## A tick saves at most this often, so a busy session does not write per event.
@@ -49,6 +49,8 @@ var _session_marked := false
 var _last_track_at: int
 var _last_build_at: int
 var _super_props := {}
+var _groups := {}
+static var _group_type := RegEx.create_from_string("^[a-z0-9_]{1,40}\\z")
 var screen_name := ""
 var release: String
 var update_id: String
@@ -354,6 +356,45 @@ func _caller_props(props: Dictionary) -> Dictionary:
 	return clean
 
 
+func _valid_group(type, id) -> bool:
+	return type is String and _group_type.search(type) != null and id is String \
+			and not id.is_empty() and id.length() <= 255 and (_groups.has(type) or _groups.size() < 5)
+
+
+func group(type, id = null, props = null) -> void:
+	if _opted_out:
+		return
+	if id == null:
+		if not type is String or _group_type.search(type) == null:
+			push_warning("duckpanel: invalid group type")
+		elif _groups.erase(type):
+			_dirty = true
+		return
+	if not _valid_group(type, id) or (props != null and not props is Dictionary):
+		push_warning("duckpanel: invalid group type, id, properties or group limit exceeded")
+		return
+	if props == null:
+		_groups[type] = id
+		_dirty = true
+		return
+	var next := _groups.duplicate()
+	next[type] = id
+	var now := _now()
+	var merged := _merged({"$group_type": type, "$group_id": id, "$set": props}, true)
+	merged["$groups"] = next.duplicate()
+	# Count a pending session start without advancing the session on refusal.
+	if now - _last_track_at >= SESSION_TIMEOUT_MS:
+		merged["$session_start"] = true
+	var reason := Wire.invalid_reason("$group_set", merged)
+	if not reason.is_empty():
+		push_warning("duckpanel: refused $group_set: " + reason)
+		return
+	_touch(now)
+	merged["$session_id"] = _session_id
+	_groups = next
+	_enqueue("$group_set", now, merged, _ttl_for("$group_set", now, {}))
+
+
 func register(props: Dictionary) -> void:
 	if _opted_out:
 		return
@@ -396,6 +437,7 @@ func reset() -> void:
 	_anon = Wire.uuid4()
 	_distinct = _anon
 	_super_props = {}
+	_groups = {}
 	if _errors != null:
 		_errors.clear_trail()
 	_session_id = Wire.uuid4()
@@ -562,6 +604,8 @@ func _merged(props: Dictionary, include_release_and_screen: bool, include_super 
 			merged["$screen_name"] = screen_name
 	merged["$session_id"] = _session_id
 	merged.merge(props, true)
+	if not _groups.is_empty():
+		merged["$groups"] = _groups
 	_add_session_mark(merged)
 	return merged.duplicate(true)
 
@@ -679,6 +723,7 @@ func _load() -> void:
 	_distinct = Wire.uuid4()
 	_anon = _distinct
 	_super_props = {}
+	_groups = {}
 	_queue = []
 	_outbox = []
 	_dropped = 0
@@ -702,6 +747,10 @@ func _load() -> void:
 		_anon = str(saved.get("anon_id", _distinct))
 	if typeof(saved.get("super")) == TYPE_DICTIONARY:
 		_super_props = saved["super"]
+	if saved.get("groups") is Dictionary:
+		for type in saved.groups:
+			if _valid_group(type, saved.groups[type]):
+				_groups[type] = saved.groups[type]
 	if typeof(saved.get("queue")) == TYPE_ARRAY:
 		_queue = saved["queue"]
 	if typeof(saved.get("outbox")) == TYPE_ARRAY:
@@ -746,6 +795,7 @@ func _save() -> void:
 		"distinct_id": _distinct,
 		"anon_id": _anon,
 		"super": _super_props,
+		"groups": _groups,
 		"queue": _queue,
 		"outbox": _outbox,
 		"dropped": _dropped,

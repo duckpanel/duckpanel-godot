@@ -20,9 +20,9 @@ const MAX_CRUMBS := 100
 const MAX_CRUMB_BYTES := 2 * 1024
 
 ## What the client puts around a report before the server counts it: the super props, the auto
-## props and `$session_id`. A report trimmed to exactly the cap is one the server refuses —
+## props, up to five JSON-escaped group ids and `$session_id`. A report trimmed to exactly the cap is one the server refuses —
 ## with the whole batch it rides in.
-const CLIENT_PROPS_RESERVE_BYTES := 1024
+const CLIENT_PROPS_RESERVE_BYTES := 9 * 1024
 
 ## §7.3: at most this many reports a minute for one key, which is type + message + top frame.
 const PER_MINUTE := 5

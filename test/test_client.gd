@@ -641,7 +641,7 @@ func test_track_reserves_error_and_performance_names() -> void:
 	var c := _client()
 	var catcher = _warn_catcher()
 	c.track("$error")
-	for event in ["$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats"]:
+	for event in ["$group_set", "$timing", "$app_start", "$screen_load", "$web_vitals", "$hang", "$frame_stats", "$network_stats"]:
 		c.track(event)
 		t.assert_eq(catcher.count("duckpanel: %s is the SDK's own event name, ignored" % event), 1, event)
 	OS.remove_logger(catcher)
@@ -880,3 +880,59 @@ func test_screen_name_counts_in_limits() -> void:
 		OS.remove_logger(catcher)
 		t.assert_eq(catcher.count("%d properties" % (Wire.MAX_PROPS + 1)), 1, "screen adds one property")
 	t.assert_eq(c._queue.size(), 2, "refuse the same event with a screen")
+
+
+func test_groups_on_events() -> void:
+	var c := _client()
+	c.screen("Shop")
+	c.group("company", "acme", {"plan": "pro"})
+	c.track("buy")
+	c.identify("buyer")
+	c.set_user_properties({"a": 1})
+	c.send_error({})
+	c.group("team", "blue", {})
+	var first: Dictionary = c._queue[0]
+	t.assert_eq(first.event, "$group_set", "group event")
+	t.assert_eq(first.props["$group_type"], "company", "type")
+	t.assert_eq(first.props["$group_id"], "acme", "id")
+	t.assert_eq(first.props["$set"], {"plan": "pro"}, "properties")
+	t.assert_eq(first.props["$session_start"], true, "first event")
+	t.assert_eq(first.props["$screen_name"], "Shop", "screen")
+	for i in 5:
+		t.assert_eq(c._queue[i].props.get("$groups"), {"company": "acme"}, "snapshot")
+	t.assert_eq(c._queue[5].props["$set"], {}, "empty properties still send")
+	c._queue_performance("$frame_stats", {}, {}, true)
+	c.record_app_start(100, "cold")
+	c.time("load")
+	c.time_end("load")
+	for event in c._queue.slice(6):
+		t.assert_true(not event.props.has("$groups"), event.event)
+
+
+func test_invalid_groups() -> void:
+	var c := _client()
+	for key in ["a", "b", "c", "d", "e"]:
+		c.group(key, key)
+	var catcher = _warn_catcher()
+	for args in [["Company", "x", {}], ["a".repeat(41), "x", {}], ["a", "", {}],
+			["a", "x".repeat(256), {}], ["a", 1, {}], ["a", "x", []],
+			["sixth", "x", {}], ["a", "x", {"bad": INF}]]:
+		c.group(args[0], args[1], args[2])
+	c.register({"large": "x".repeat(Wire.MAX_VALUE_BYTES)})
+	c.group("a", "replacement", {})
+	OS.remove_logger(catcher)
+	t.assert_eq(catcher.warnings.size(), 9, "each refusal warns")
+	t.assert_eq(c.pending_events(), 0, "nothing sent")
+	t.assert_eq(c._groups, {"a": "a", "b": "b", "c": "c", "d": "d", "e": "e"}, "unchanged")
+
+
+func test_error_budget_with_groups() -> void:
+	var c := _client()
+	for i in 5:
+		c.group("a".repeat(39) + str(i), "😀".repeat(255))
+	c.register({"large": "x".repeat(10000)})
+	var budget := Errors.MAX_REPORT_BYTES - Errors.CLIENT_PROPS_RESERVE_BYTES
+	c.send_error({"data": "x".repeat(budget - JSON.stringify({"data": ""}).length())})
+	t.assert_eq(c.pending_events(), 1, "report fits")
+	t.assert_eq(c._queue[0].props["$groups"].size(), 5, "fallback keeps groups")
+	t.assert_true(not c._queue[0].props.has("large"), "fallback drops super props")

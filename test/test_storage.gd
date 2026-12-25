@@ -209,3 +209,32 @@ func test_saved_sample_threshold_and_repair() -> void:
 		t.assert_true(draw is float and draw >= 0 and draw < 1, "valid draw after load")
 		if sample is float:
 			t.assert_eq(c.measures("network"), sample < 0.5, "strict sample threshold")
+
+
+func test_saved_groups() -> void:
+	var c := _setup()
+	c.group("company", "acme")
+	c.group("team", "blue")
+	c.group("team", null)
+	c.opt_out()
+	c.group("company", "other", {})
+	c.opt_in()
+	c.save_now()
+	c = _open("dpk_test")
+	c.track("after")
+	t.assert_eq(c._queue[0].props.get("$groups"), {"company": "acme"}, "saved across opt-out")
+	c.reset()
+	c.save_now()
+	c = _open("dpk_test")
+	c.track("reset")
+	t.assert_true(not c._queue.back().props.has("$groups"), "reset persisted")
+
+
+func test_invalid_saved_groups() -> void:
+	_setup()
+	for groups in [["bad"], {"a": "ok", "Bad": "x", "b": 1, "c": ""}]:
+		var file := FileAccess.open(_path("dpk_test"), FileAccess.WRITE)
+		file.store_string(JSON.stringify({"groups": groups}))
+		file.close()
+		var c := _open("dpk_test")
+		t.assert_eq(c._groups, {} if groups is Array else {"a": "ok"}, "only valid entries")

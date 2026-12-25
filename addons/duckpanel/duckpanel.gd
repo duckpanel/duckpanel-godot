@@ -315,6 +315,13 @@ func time_end(name: String, props: Dictionary = {}) -> void:
 	_client.time_end(name, props)
 
 
+func group(type, id = null, props = null) -> void:
+	if _client == null:
+		_warn_before_init("group")
+		return
+	_client.group(type, id, props)
+
+
 func register(props: Dictionary) -> void:
 	if _client == null:
 		_warn_before_init("register")

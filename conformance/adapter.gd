@@ -24,7 +24,7 @@ func _initialize() -> void:
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
 			"lifecycle", "gzip", "auto_errors", "dev_environment", "release_on_events",
-			"session_start", "screen_on_events", "app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
+			"groups", "session_start", "screen_on_events", "app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
 		],
 		"skips": {
 			"C-PLAT-4": "GDScript has no exception objects.",
@@ -122,6 +122,7 @@ func _execute(command: Dictionary) -> void:
 				_error(command.id, "Godot increments one property per call")
 				return
 			sdk.increment_user_property(props.keys()[0], props.values()[0])
+		"group": sdk.group(command.type, command.get("group_id"), command.get("props"))
 		"register": sdk.register(props)
 		"reset": sdk.reset()
 		"opt_out": sdk.opt_out()

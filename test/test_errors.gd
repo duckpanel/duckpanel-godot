@@ -631,9 +631,9 @@ func test_a_report_is_held_to_the_whole_report_budget() -> void:
 		t.assert_eq(kept[0].get("message"), "crumb %d" % (100 - kept.size()),
 			"and the crumbs that went are the oldest ones")
 
-	# A 60 KiB context with the crumbs still in the trail: every crumb goes, then the frames
+	# A 52 KiB context with the crumbs still in the trail: every crumb goes, then the frames
 	# are cut from the deepest, so the frame that captured the report is still the top one.
-	_deep_capture(node, 120, {"blob": "z".repeat(60 * 1024)}, "deep 3")
+	_deep_capture(node, 120, {"blob": "z".repeat(52 * 1024)}, "deep 3")
 	await _until(r, func() -> bool: return r.requests.size() >= 3)
 	var framed := _reports(r.requests[2])
 	t.assert_eq(framed.size(), 1, "one capture, one report")
