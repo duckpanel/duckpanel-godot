@@ -49,6 +49,7 @@ var _session_marked := false
 var _last_track_at: int
 var _last_build_at: int
 var _super_props := {}
+var screen_name := ""
 var release: String
 var update_id: String
 var environment: String
@@ -219,7 +220,7 @@ func record_app_start(ms: float, kind: String) -> void:
 func record_screen_load(ms: float) -> void:
 	if not measures("screen_load") or not _valid_measurement(ms) or ms > 60000:
 		return
-	if _errors == null or _errors.screen_name.is_empty():
+	if screen_name.is_empty():
 		return
 	var now := _mono_now()
 	if _screen_load_times.size() == 60:
@@ -227,7 +228,7 @@ func record_screen_load(ms: float) -> void:
 			return
 		_screen_load_times.pop_front()
 	_screen_load_times.append(now)
-	_queue_performance("$screen_load", {"$duration_ms": roundi(ms), "$screen_name": _errors.screen_name})
+	_queue_performance("$screen_load", {"$duration_ms": roundi(ms), "$screen_name": screen_name})
 
 
 func record_hang(ms: float) -> void:
@@ -242,8 +243,8 @@ func record_hang(ms: float) -> void:
 
 func _send_hang(ms: float) -> void:
 	var fields := {"$duration_ms": roundi(ms)}
-	if _errors != null and not _errors.screen_name.is_empty():
-		fields["$screen_name"] = _errors.screen_name
+	if not screen_name.is_empty():
+		fields["$screen_name"] = screen_name
 	_queue_performance("$hang", fields)
 
 
@@ -256,8 +257,7 @@ func _valid_measurement(ms: float) -> bool:
 
 func record_frame(ms: float, now := -1.0) -> void:
 	if measures_frames:
-		var scene: String = _errors.screen_name if _errors != null else ""
-		_summaries.record_frame(scene if not scene.is_empty() else "unknown", ms, _mono_now() if now < 0 else now)
+		_summaries.record_frame(screen_name if not screen_name.is_empty() else "unknown", ms, _mono_now() if now < 0 else now)
 
 
 func record_call(endpoint: String, method: String, ms: float, status: int = 0) -> void:
@@ -333,6 +333,7 @@ func screen(name: String) -> void:
 	if name.length() > 200:
 		push_warning("duckpanel: screen() name cut to 200 characters")
 		name = name.left(200)
+	screen_name = name
 	if _errors != null:
 		_errors.screen_name = name
 		if not _opted_out:
@@ -552,11 +553,13 @@ func _release_props() -> Dictionary:
 ## The props as they go on the wire: auto and session properties sit under the caller's, so the
 ## caller always wins. The caller keeps its own dictionaries and arrays and may edit them after
 ## the call, so the limits are checked on a copy: a queued event cannot grow past them.
-func _merged(props: Dictionary, include_release: bool, include_super := true) -> Dictionary:
+func _merged(props: Dictionary, include_release_and_screen: bool, include_super := true) -> Dictionary:
 	var merged := _super_props.duplicate() if include_super else {}
 	merged.merge(_auto_props, true)
-	if include_release:
+	if include_release_and_screen:
 		merged.merge(_release_props(), true)
+		if not screen_name.is_empty():
+			merged["$screen_name"] = screen_name
 	merged["$session_id"] = _session_id
 	merged.merge(props, true)
 	_add_session_mark(merged)

@@ -828,3 +828,25 @@ func test_session_mark_counts_in_limits() -> void:
 	t.assert_eq(c._queue.size(), 0, "refuse the oversized first event")
 	c.track("next")
 	t.assert_eq(c._queue.back().props.get("$session_start"), true, "refusal preserves the mark")
+
+
+func test_screen_on_events() -> void:
+	var c := _client({"capture_errors": false})
+	c.track("open")
+	c.screen("Shop")
+	c.track("browse")
+	c.identify("player")
+	c.set_user_properties({"level": 1})
+	c.track("override", {"$screen_name": "caller"})
+	c.screen("Cart")
+	c.record_screen_load(10)
+	c.time("checkout")
+	c.time_end("checkout")
+	t.assert_true(not c._queue[0].props.has("$screen_name"), "no screen yet")
+	for event in c._queue.slice(1, 4):
+		t.assert_eq(event.props.get("$screen_name"), "Shop", event.event)
+	t.assert_eq(c._queue[4].props.get("$screen_name"), "caller", "caller wins")
+	t.assert_eq(c._queue[5].event, "$screen_load", "screen load without error capture")
+	t.assert_eq(c._queue[5].props.get("$screen_name"), "Cart", "current screen")
+	t.assert_eq(c._queue.back().event, "$timing", "timer completed")
+	t.assert_true(not c._queue.back().props.has("$screen_name"), "timing omits screen")
