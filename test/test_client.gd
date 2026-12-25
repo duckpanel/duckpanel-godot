@@ -837,16 +837,46 @@ func test_screen_on_events() -> void:
 	c.track("browse")
 	c.identify("player")
 	c.set_user_properties({"level": 1})
+	c.set_user_properties_once({"first_level": 1})
+	c.increment_user_property("coins", 5)
 	c.track("override", {"$screen_name": "caller"})
 	c.screen("Cart")
 	c.record_screen_load(10)
 	c.time("checkout")
 	c.time_end("checkout")
 	t.assert_true(not c._queue[0].props.has("$screen_name"), "no screen yet")
-	for event in c._queue.slice(1, 4):
+	for event in c._queue.slice(1, 6):
 		t.assert_eq(event.props.get("$screen_name"), "Shop", event.event)
-	t.assert_eq(c._queue[4].props.get("$screen_name"), "caller", "caller wins")
-	t.assert_eq(c._queue[5].event, "$screen_load", "screen load without error capture")
-	t.assert_eq(c._queue[5].props.get("$screen_name"), "Cart", "current screen")
+	t.assert_eq(c._queue[6].props.get("$screen_name"), "caller", "caller wins")
+	t.assert_eq(c._queue[7].event, "$screen_load", "screen load without error capture")
+	t.assert_eq(c._queue[7].props.get("$screen_name"), "Cart", "current screen")
 	t.assert_eq(c._queue.back().event, "$timing", "timer completed")
 	t.assert_true(not c._queue.back().props.has("$screen_name"), "timing omits screen")
+
+	c = _client()
+	var errors := Errors.new({}, clock.ms)
+	c.attach_errors(errors)
+	c.screen("Shop")
+	errors.note_capture("boom")
+	c.send_error(errors.drain()[0])
+	t.assert_eq(c._queue.back().event, "$error", "queued error report")
+	t.assert_eq(c._queue.back().props.get("$screen_name"), "Shop", "screen on error")
+
+
+func test_screen_name_counts_in_limits() -> void:
+	var c := _client()
+	c.track("start")
+	var props := {}
+	var base := c._auto_props.size() + c._release_props().size() + 1
+	for i in Wire.MAX_PROPS - base:
+		props["key%d" % i] = i
+	c.track("full", props)
+	t.assert_eq(c._queue.size(), 2, "accept the full event without a screen")
+	t.assert_eq(c._queue.back().props.size(), Wire.MAX_PROPS, "exactly at the property limit")
+	c.screen("Shop")
+	var catcher = _warn_catcher()
+	c.track("full", props)
+	if catcher != null:
+		OS.remove_logger(catcher)
+		t.assert_eq(catcher.count("%d properties" % (Wire.MAX_PROPS + 1)), 1, "screen adds one property")
+	t.assert_eq(c._queue.size(), 2, "refuse the same event with a screen")
