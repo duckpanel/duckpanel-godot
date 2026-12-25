@@ -730,6 +730,14 @@ func test_release_fields() -> void:
 	t.assert_eq(c._queue[0].props.get("$release"), "x".repeat(Errors.MAX_FIELD_BYTES), "cut long release")
 
 
+func test_long_environment() -> void:
+	var c := _client({"environment": "x".repeat(10240)})
+	c.track("open")
+	t.assert_eq(c._queue.size(), 1, "long environment still queues the event")
+	if not c._queue.is_empty():
+		t.assert_eq(c._queue[0].props.get("$environment"), "x".repeat(Errors.MAX_FIELD_BYTES), "cut long environment")
+
+
 func test_release_before_send() -> void:
 	var opts := {"release": "r1", "update_id": "u1", "environment": "production"}
 	var c := _client(opts)

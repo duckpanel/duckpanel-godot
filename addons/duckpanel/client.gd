@@ -105,7 +105,7 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 	_session_id = Wire.uuid4()
 	release = Errors.cut(str(opts.get("release", "")), Errors.MAX_FIELD_BYTES)
 	update_id = Errors.cut(str(opts.get("update_id", "")), Errors.MAX_FIELD_BYTES)
-	environment = str(opts.get("environment", ""))
+	environment = Errors.cut(str(opts.get("environment", "")), Errors.MAX_FIELD_BYTES)
 	if environment.is_empty():
 		environment = Errors.default_environment()
 	_auto_props = _make_auto_props(str(opts.get("app_version", "")))

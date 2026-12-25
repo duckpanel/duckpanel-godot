@@ -904,7 +904,7 @@ func _indent(line: String) -> int:
 
 func test_reset_and_capture_inside_wire_limits() -> void:
 	var r := Responder.new()
-	var node := _node(r, {"release": "custom", "update_id": "patch"})
+	var node := _node(r, {"release": "custom", "update_id": "patch", "environment": "staging"})
 	node.track("before_logout")
 	node.reset()
 	node.register({"large": "x".repeat(60000), "small": true})
@@ -917,6 +917,7 @@ func test_reset_and_capture_inside_wire_limits() -> void:
 		t.assert_eq(report.get("$trail"), [], "logout clears the trail")
 		t.assert_eq(report.get("$release"), "custom", "release override")
 		t.assert_eq(report.get("$update_id"), "patch", "update id")
+		t.assert_eq(report.get("$environment"), "staging", "error carries the configured environment")
 		t.assert_eq(report.get("$error_message") == prefix, true, "cut before the three-byte character")
 		t.assert_true(JSON.stringify(report).to_utf8_buffer().size() <= 65536, "report fits")
 		t.assert_true(not report.has("large") and not report.has("small"), "omit all super properties")
