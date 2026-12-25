@@ -23,7 +23,7 @@ func _initialize() -> void:
 		"contract": "1.3",
 		"capabilities": [
 			"device_info", "app_version", "storage", "sync_storage",
-			"lifecycle", "gzip", "auto_errors", "dev_environment",
+			"lifecycle", "gzip", "auto_errors", "dev_environment", "release_on_events",
 			"app_start", "screen_load", "hangs", "frames", "network", "screenshot", "logs",
 		],
 		"skips": {

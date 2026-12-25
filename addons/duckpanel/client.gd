@@ -43,6 +43,9 @@ var _session_id: String
 var _last_track_at: int
 var _last_build_at: int
 var _super_props := {}
+var release: String
+var update_id: String
+var environment: String
 var _auto_props := {}
 ## The error capture, when `init` started one: it sees every tracked event as a crumb.
 var _errors
@@ -100,6 +103,11 @@ func _init(key: String, opts: Dictionary, storage_dir: String, clock_ms: Callabl
 		if rate != _sample_rate:
 			push_warning("duckpanel: performance_sample_rate out of range, using %s" % _sample_rate)
 	_session_id = Wire.uuid4()
+	release = Errors.cut(str(opts.get("release", "")), Errors.MAX_FIELD_BYTES)
+	update_id = Errors.cut(str(opts.get("update_id", "")), Errors.MAX_FIELD_BYTES)
+	environment = str(opts.get("environment", ""))
+	if environment.is_empty():
+		environment = Errors.default_environment()
 	_auto_props = _make_auto_props(str(opts.get("app_version", "")))
 	_opt_out_by_default = bool(opts.get("opt_out_by_default", false))
 	if opts.has("ttl"):
@@ -149,7 +157,7 @@ func track(event: String, props: Dictionary = {}, opts: Dictionary = {}) -> void
 	_touch(now)
 
 	# Auto and session properties sit under the caller's, so the caller always wins.
-	var merged := _merged(props)
+	var merged := _merged(props, true)
 
 	var reason := Wire.invalid_reason(event, merged)
 	if not reason.is_empty():
@@ -172,15 +180,16 @@ func send_error(props: Dictionary) -> void:
 		return
 	var now := _now()
 	_touch(now)
-	var report: Dictionary = Errors.finite(_merged(props))
+	var report: Dictionary = Errors.finite(_merged(props, false))
 	if not _super_props.is_empty() and JSON.stringify(report).to_utf8_buffer().size() > Errors.MAX_REPORT_BYTES:
-		report = Errors.finite(_merged(props, false))
+		report = Errors.finite(_merged(props, false, false))
 	_enqueue(ERROR_EVENT, now, report, _ttl_for(ERROR_EVENT, now, {}))
 
 
 ## The error capture this client's events feed as crumbs, and whose reports it sends.
 func attach_errors(errors) -> void:
 	_errors = errors
+	errors.client_ref = weakref(self)
 
 
 func attach_attachments(a) -> void:
@@ -286,7 +295,7 @@ func _queue_performance(event: String, fields: Dictionary, caller: Dictionary = 
 	if _opted_out:
 		return
 	var now := _now()
-	var props := {}
+	var props := _release_props()
 	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
 		if _auto_props.has(key):
 			props[key] = _auto_props[key]
@@ -502,12 +511,25 @@ func _touch(now: int) -> void:
 	_last_track_at = now
 
 
+func _release_props() -> Dictionary:
+	var props := {}
+	if not release.is_empty():
+		props["$release"] = release
+	if not update_id.is_empty():
+		props["$update_id"] = update_id
+	if environment != "production":
+		props["$environment"] = environment
+	return props
+
+
 ## The props as they go on the wire: auto and session properties sit under the caller's, so the
 ## caller always wins. The caller keeps its own dictionaries and arrays and may edit them after
 ## the call, so the limits are checked on a copy: a queued event cannot grow past them.
-func _merged(props: Dictionary, include_super := true) -> Dictionary:
+func _merged(props: Dictionary, include_release: bool, include_super := true) -> Dictionary:
 	var merged := _super_props.duplicate() if include_super else {}
 	merged.merge(_auto_props, true)
+	if include_release:
+		merged.merge(_release_props(), true)
 	merged["$session_id"] = _session_id
 	merged.merge(props, true)
 	return merged.duplicate(true)

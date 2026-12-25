@@ -39,8 +39,7 @@ const HANDLED_TYPE := "Error"
 const SCRIPT_ERROR_TYPE := "ScriptError"
 
 var capture_errors := true
-var environment := "production"
-var release := ""
+var client_ref: WeakRef
 var screen_name := ""
 var attach := Callable()
 ## Called with the report; returns it (edited or not), or `null` to drop it (§7.4).
@@ -66,11 +65,7 @@ func _init(opts: Dictionary, clock: Callable) -> void:
 	clock_ms = clock
 	backtraces_supported = Engine.has_method("capture_script_backtraces")
 	capture_errors = bool(opts.get("capture_errors", true))
-	var chosen := str(opts.get("environment", ""))
-	environment = chosen if not chosen.is_empty() else default_environment()
 	before_send = opts.get("before_send", Callable())
-	# §7.2: the app's version is the project's own, and `+<build>` is Godot's business.
-	release = str(opts.get("release", ProjectSettings.get_setting("application/config/version", "")))
 
 
 ## `development` when the game runs from the editor, `production` otherwise (Global
@@ -266,6 +261,7 @@ func _frames_from(backtraces: Array) -> Array:
 ## The `$error` props, or `{}` when the report is dropped: by `before_send`, or by the rate
 ## limit, which counts what it holds back.
 func _report_of(source: Dictionary) -> Dictionary:
+	var client = client_ref.get_ref() if client_ref else null
 	var report := {
 		"$error_type": cut(str(source["type"]), MAX_FIELD_BYTES),
 		"$error_message": cut(str(source["message"]), MAX_MESSAGE_BYTES),
@@ -275,12 +271,12 @@ func _report_of(source: Dictionary) -> Dictionary:
 		"$mechanism": "exception",
 		"$fatal": false,
 		"$repeats": 0,
-		"$environment": environment,
+		"$environment": client.environment if client else default_environment(),
 	}
 	if not screen_name.is_empty():
 		report["$screen_name"] = screen_name
-	if not release.is_empty():
-		report["$release"] = cut(release, MAX_FIELD_BYTES)
+	if client:
+		report.merge(client._release_props())
 	var context: Dictionary = source["context"]
 	if not context.is_empty():
 		report["$context"] = context

@@ -100,7 +100,7 @@ func test_error_mechanism_and_unknown_lines() -> void:
 
 
 func test_capture_error_sends_handled_report_with_res_frames() -> void:
-	# The release is the project's own version setting, read when the SDK starts (§7.2).
+	# A project version alone does not supply a release.
 	var had := ProjectSettings.has_setting("application/config/version")
 	var was = ProjectSettings.get_setting("application/config/version", "")
 	ProjectSettings.set_setting("application/config/version", "1.2.3")
@@ -128,7 +128,7 @@ func test_capture_error_sends_handled_report_with_res_frames() -> void:
 	t.assert_eq(report.get("$handled"), true, "capture_error is a handled report")
 	t.assert_eq(report.get("$fatal"), false, "and never fatal")
 	t.assert_eq(report.get("$repeats"), 0, "the first of its key, so no repeats yet")
-	t.assert_eq(report.get("$release"), "1.2.3", "the release is the project's version")
+	t.assert_true(not report.has("$release") and not report.has("$update_id"), "no release or update without options")
 	t.assert_eq(report.get("$environment"), _environment(), "the environment follows the editor feature")
 	t.assert_eq(report.get("$context"), {"where": "test"},
 		"the context rides along untouched, and the caller's own edit never reached it")
@@ -904,7 +904,7 @@ func _indent(line: String) -> int:
 
 func test_reset_and_capture_inside_wire_limits() -> void:
 	var r := Responder.new()
-	var node := _node(r, {"release": "custom"})
+	var node := _node(r, {"release": "custom", "update_id": "patch"})
 	node.track("before_logout")
 	node.reset()
 	node.register({"large": "x".repeat(60000), "small": true})
@@ -916,6 +916,7 @@ func test_reset_and_capture_inside_wire_limits() -> void:
 	for report in _reports_of(r):
 		t.assert_eq(report.get("$trail"), [], "logout clears the trail")
 		t.assert_eq(report.get("$release"), "custom", "release override")
+		t.assert_eq(report.get("$update_id"), "patch", "update id")
 		t.assert_eq(report.get("$error_message") == prefix, true, "cut before the three-byte character")
 		t.assert_true(JSON.stringify(report).to_utf8_buffer().size() <= 65536, "report fits")
 		t.assert_true(not report.has("large") and not report.has("small"), "omit all super properties")

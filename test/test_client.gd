@@ -706,3 +706,43 @@ func test_screen_limits() -> void:
 	t.assert_eq(catcher.count("duckpanel: screen"), 2, "empty name warns")
 	t.assert_eq(errors.screen_name, "🦆".repeat(200), "empty name ignored")
 	t.assert_eq(errors.trail().size(), 2, "empty name adds no crumb")
+
+
+func test_release_fields() -> void:
+	var c := _client({"release": "r1", "update_id": "u1", "environment": "staging"})
+	c.track("open")
+	c.identify("player")
+	t.assert_eq(c._queue.size(), 2, "tracked and identify events")
+	for event in c._queue:
+		t.assert_eq(event.props.get("$release"), "r1", event.event)
+		t.assert_eq(event.props.get("$update_id"), "u1", event.event)
+		t.assert_eq(event.props.get("$environment"), "staging", event.event)
+	c.track("override", {"$release": "caller"})
+	t.assert_eq(c._queue.back().props.get("$release"), "caller", "caller wins")
+	c = _client({"environment": "production"})
+	c.track("open")
+	c.identify("player")
+	for event in c._queue:
+		for key in ["$release", "$update_id", "$environment"]:
+			t.assert_true(not event.props.has(key), "omit " + key)
+	c = _client({"release": "x".repeat(10240)})
+	c.track("open")
+	t.assert_eq(c._queue[0].props.get("$release"), "x".repeat(Errors.MAX_FIELD_BYTES), "cut long release")
+
+
+func test_release_before_send() -> void:
+	var opts := {"release": "r1", "update_id": "u1", "environment": "production"}
+	var c := _client(opts)
+	var errors := Errors.new(opts, clock.ms)
+	c.attach_errors(errors)
+	errors.before_send = func(report):
+		t.assert_eq(report.get("$release"), "r1", "hook sees release")
+		t.assert_eq(report.get("$update_id"), "u1", "hook sees update")
+		report.erase("$release")
+		report.erase("$update_id")
+		return report
+	errors.note_capture("boom")
+	c.send_error(errors.drain()[0])
+	var props: Dictionary = c._queue[0].props
+	t.assert_eq(props.get("$environment"), "production", "errors include production")
+	t.assert_true(not props.has("$release") and not props.has("$update_id"), "hook removals survive")

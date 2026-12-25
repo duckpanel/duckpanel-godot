@@ -39,6 +39,8 @@ func test_checkout() -> void:
 	t.assert_eq(event.time, clock.now, "wall time")
 	t.assert_eq(event.ttl_days, 7, "init lifetime")
 	var expected := {"$name": "checkout", "$duration_ms": 1234, "cart": 3, "$session_id": c._session_id}
+	if Errors.default_environment() != "production":
+		expected["$environment"] = Errors.default_environment()
 	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
 		if c._auto_props.has(key):
 			expected[key] = c._auto_props[key]
@@ -298,6 +300,8 @@ func test_app_start() -> void:
 	t.assert_eq(c._queue.size(), 1, "only valid start at rate zero")
 	t.assert_eq(c._queue[0].event, "$app_start", "start")
 	var expected := {"$duration_ms": 812, "$start_kind": "cold", "$session_id": c._session_id}
+	if Errors.default_environment() != "production":
+		expected["$environment"] = Errors.default_environment()
 	for key in ["$platform", "$os", "$os_version", "$app_version", "$device_model"]:
 		if c._auto_props.has(key):
 			expected[key] = c._auto_props[key]
@@ -376,3 +380,17 @@ func test_recorder_switches() -> void:
 	zero.screen("Home")
 	zero.record_screen_load(240)
 	t.assert_eq(zero.pending_events(), 0, "sampled out")
+
+
+func test_release_fields() -> void:
+	for env in ["staging", "production"]:
+		var c := _client({"release": "r1", "update_id": "u1", "environment": env})
+		c.time("load")
+		c.time_end("load")
+		c.record_app_start(100, "cold")
+		c._queue_performance("$frame_stats", {}, {}, true)
+		t.assert_eq(c._queue.size(), 3, "timing, start and summary")
+		for event in c._queue:
+			t.assert_eq(event.props.get("$release"), "r1", event.event)
+			t.assert_eq(event.props.get("$update_id"), "u1", event.event)
+			t.assert_eq(event.props.get("$environment"), null if env == "production" else env, event.event)
