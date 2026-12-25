@@ -53,6 +53,42 @@ value selects the hosted default.
 See [Self-hosting](https://github.com/duckpanel/duckpanel-godot#self-hosting)
 for path prefixes and how invalid URLs stop sending.
 
+## Sessions and releases
+
+The first event of each session carries `$session_start: true`. To include
+`$release` and `$update_id` on every event, set either or both options at startup.
+There is no default release.
+
+```gdscript
+Duckpanel.init(key, "", {"release": "1.2.0", "update_id": "patch-3"})
+```
+
+Every event includes `$environment` unless the environment is `production`.
+Editor runs use `development` by default.
+
+The SDK warns and drops these properties if you supply them yourself:
+`$session_start`, `$groups`, `$referrer_host` and the five `$utm_*` properties
+(`source`, `medium`, `campaign`, `term` and `content`).
+
+## Groups
+
+Use `Duckpanel.group(type, id, props)` to associate a player with an account.
+
+```gdscript
+Duckpanel.group("guild", "42")
+Duckpanel.group("guild", "42", {"name": "Mallards"})
+Duckpanel.group("guild", null)  # forget the guild
+```
+
+Use 1–40 characters from `a–z`, `0–9` and `_` for the type and a string of
+1–255 characters for the id. The SDK remembers one id per type across launches,
+up to five types. Every event includes the remembered ids by type in `$groups`
+when there are any.
+
+Passing a properties dictionary queues a `$group_set` event. The SDK refuses
+`Duckpanel.track("$group_set")`. `Duckpanel.reset()` forgets all groups.
+The SDK ignores `group()` calls while opted out.
+
 ## Custom timings
 
 Start a timer before an operation and end it when the work finishes.
@@ -69,7 +105,7 @@ properties. Starting the same name again restarts the timer. Opting out cancels 
 ## Screens
 
 Call `Duckpanel.screen("Inventory")` when a menu opens. The SDK adds a breadcrumb
-and includes the current screen as `$screen_name` in error reports.
+and includes the current screen as `$screen_name` on every event, including error reports.
 
 On Godot 4.5 and newer, scene changes set the screen automatically from the
 scene file path or, for an unsaved scene, the root node name. For your own
